@@ -1108,15 +1108,15 @@ class LivePersonPointCloudExtractor:
                 if delta_m >= 0.08:
                     tr["distance_traveled_m"] = round(tr["distance_traveled_m"] + delta_m, 2)
 
-                # Glatte Bildkoordinaten (stabile Anzeige direkt auf der Person!)
-                tr["u_norm"] = round(0.42 * tr["u_norm"] + 0.58 * o["u_norm"], 4)
-                tr["v_norm"] = round(0.42 * tr["v_norm"] + 0.58 * o["v_norm"], 4)
+                # Glatte Bildkoordinaten (stabile Anzeige direkt auf der Person ohne Pixel-Zittern!)
+                tr["u_norm"] = round(0.62 * tr["u_norm"] + 0.38 * o["u_norm"], 4)
+                tr["v_norm"] = round(0.62 * tr["v_norm"] + 0.38 * o["v_norm"], 4)
                 tr["u_px"] = int(round(tr["u_norm"] * W))
                 tr["v_px"] = int(round(tr["v_norm"] * H))
                 dt_px = max(0.05, now_mono - tr["last_update_mono"])
                 new_uf, new_vf = tr["u_norm"] * W, tr["v_norm"] * H
-                tr["pvu"] = float(np.clip(0.6 * tr["pvu"] + 0.4 * (new_uf - tr["uf"]) / dt_px, -120.0, 120.0))
-                tr["pvv"] = float(np.clip(0.6 * tr["pvv"] + 0.4 * (new_vf - tr["vf"]) / dt_px, -120.0, 120.0))
+                tr["pvu"] = float(np.clip(0.65 * tr["pvu"] + 0.35 * (new_uf - tr["uf"]) / dt_px, -120.0, 120.0))
+                tr["pvv"] = float(np.clip(0.65 * tr["pvv"] + 0.35 * (new_vf - tr["vf"]) / dt_px, -120.0, 120.0))
                 tr["uf"], tr["vf"] = new_uf, new_vf
                 tr["conf"] = round(0.6 * tr["conf"] + 0.4 * o["conf"], 2)
                 tr["source"] = o["source"]
@@ -1160,16 +1160,18 @@ class LivePersonPointCloudExtractor:
             tr["n"] = round(pn, 2)
             tr["speed_mps"] = round(math.hypot(tr["ve"], tr["vn"]), 2)
             tr["state"] = "coasting"
+            dt_coast = max(0.03, min(0.5, now_mono - tr["last_update_mono"]))
             tr["last_update_mono"] = now_mono
-            uv = _project_enu_to_image_norm(
-                tr["e"], tr["n"], tr["u"], drone_enu, heading_deg, gimbal_pitch_deg, self.fov_h_deg, aspect_wh
-            )
-            if uv is not None:
-                tr["u_norm"], tr["v_norm"] = round(uv[0], 4), round(uv[1], 4)
-                tr["u_px"], tr["v_px"] = int(round(uv[0] * W)), int(round(uv[1] * H))
-                tr["uf"], tr["vf"] = uv[0] * W, uv[1] * H
-            tr["pvu"] *= 0.6
-            tr["pvv"] *= 0.6
+            # WICHTIG: Im Bildraum sanft weiterführen statt über verrauschte ENU-Rückprojektion zu teleportieren!
+            # (ENU-Rückprojektion schoss Tracks beim 1. verpassten Frame aus ihrem eigenen Match-Gate -> ID-Abriss!)
+            tr["uf"] = float(np.clip(tr["uf"] + tr["pvu"] * dt_coast, 0.0, float(max(1, W - 1))))
+            tr["vf"] = float(np.clip(tr["vf"] + tr["pvv"] * dt_coast, 0.0, float(max(1, H - 1))))
+            tr["u_norm"] = round(tr["uf"] / float(max(1, W)), 4)
+            tr["v_norm"] = round(tr["vf"] / float(max(1, H)), 4)
+            tr["u_px"] = int(round(tr["uf"]))
+            tr["v_px"] = int(round(tr["vf"]))
+            tr["pvu"] *= 0.72
+            tr["pvv"] *= 0.72
 
         for tid in to_delete:
             del self._tracks[tid]
