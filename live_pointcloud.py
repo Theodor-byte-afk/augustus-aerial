@@ -538,8 +538,8 @@ class LivePersonPointCloudExtractor:
     - 4-Zustands-Kalman-Filter + optimale Hungarian-Zuordnung
     """
 
-    MIN_PERSON_CONF = 0.34
-    MIN_HEAD_CONF = 0.22
+    MIN_PERSON_CONF = 0.18
+    MIN_HEAD_CONF = 0.20
     MIN_3D_PERSON_SPACING_M = 0.30
     MAX_MATCH_DIST_M = 0.85
     DUPLICATE_GUARD_M = 0.28
@@ -828,8 +828,11 @@ class LivePersonPointCloudExtractor:
             hy_i = max(0, min(H - 1, int(round(head_y))))
             if vehicle_mask[hy_i, hx_i] > 0:
                 return
-            # Fassaden-, Baumkronen- & Himmels-Sperre gilt IMMER (verhindert Punkte auf Häuserfenstern & Weihnachtsbaum!)
-            if _is_facade_or_sky(hx_i, hy_i) and conf < 0.72:
+            # Fassaden-, Baumkronen- & Himmels-Sperre:
+            # - Obere Bildhaelfte (Hausfassaden/Fenster/Himmel): streng (conf >= 0.72)
+            # - Untere Platzhaelfte (Menschen direkt vor Buden/Vordaechern): ab conf >= 0.36 durchlassen!
+            facade_thr = 0.36 if hy_i > int(H * 0.44) else 0.72
+            if _is_facade_or_sky(hx_i, hy_i) and conf < facade_thr:
                 return
             gp = None
             dctx = self._depth_ctx
@@ -914,11 +917,10 @@ class LivePersonPointCloudExtractor:
                 if len(raw_obs) > before_n:
                     head_yolo_hits += 1
 
-        # 0b) Optionales P2PNet-2D-RGB-Kopfnetz (alle 3 Frames für hohe FPS auf RX 5700 XT!)
+        # 0b) P2PNet-VisDrone-Kopfpunktnetz JEDES Frame (~50 ms auf DirectML -> 365+ frische Kopfpunkte ohne 3-Frame-Lag!)
         self._frame_seq += 1
         if self.p2pnet.available:
-            if self._frame_seq % 3 == 1 or not self._cached_p2p_pts:
-                self._cached_p2p_pts = self.p2pnet.predict_heads(bgr)
+            self._cached_p2p_pts = self.p2pnet.predict_heads(bgr)
             for ux, vy, p_conf in self._cached_p2p_pts:
                 _add_obs(ux, vy, ux, vy, 1.60, p_conf, "p2pnet_head")
 
@@ -1021,8 +1023,8 @@ class LivePersonPointCloudExtractor:
                     cx = (x1 + x2) * 0.5
                     _add_obs(cx, y1 + (y2 - y1) * 0.25, cx, y2 - (y2 - y1) * 0.08, 0.0, conf, "yolo_cluster_center")
 
-        # 4) Metrisches 3D-NMS (physischer Mindestabstand 0.25 m für extrem dichte Menschenmassen!)
-        return _nms_points_3d(raw_obs, min_dist_m=self.MIN_3D_PERSON_SPACING_M, max_points=420)
+        # 4) Metrisches 3D-NMS (physischer Mindestabstand 0.30 m, bis 650 Personen fuer grosse Plaetze!)
+        return _nms_points_3d(raw_obs, min_dist_m=self.MIN_3D_PERSON_SPACING_M, max_points=650)
 
     def _gate_px(self, v_px: float) -> float:
         """Zuordnungs-Gate in Pixel: ~0.8 m am Boden → nahe Köpfe großzügig, ferne eng (9–48 px)."""
