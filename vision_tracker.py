@@ -999,12 +999,22 @@ class VisionTracker:
                     b_block_ids.add(bi)
 
         for pp in pc_list:
-            if pp.get("state") == "coasting":
+            hits_p = int(pp.get("hits", 0))
+            missed_p = float(pp.get("missed_s", 0.0))
+            is_coast = (pp.get("state") == "coasting")
+            # Nur bestätigte Tracks (hits >= 2) zeichnen -> eliminiert 1-Frame-Flimmern komplett!
+            # Bestätigte Tracks bleiben bei kurzem Coasting (<= 1.2s) ruhig sichtbar statt zu blinken!
+            if hits_p < 2:
+                continue
+            if is_coast and (hits_p < 3 or missed_p > 1.2):
                 continue
             px_d = int(round(float(pp["u_norm"]) * disp_w))
             py_d = int(round(float(pp["v_norm"]) * disp_h))
             spd_p = float(pp.get("speed_mps", 0.0))
-            ring_col = (80, 255, 130) if spd_p >= 0.4 else (232, 213, 63)
+            if is_coast:
+                ring_col = (145, 165, 95)
+            else:
+                ring_col = (80, 255, 130) if spd_p >= 0.4 else (232, 213, 63)
             trail_uv = pp.get("trail_uv") or []
             if len(trail_uv) >= 3 and 0.45 <= spd_p <= 3.2 and int(pp.get("hits", 0)) >= 5:
                 pts_px = [(int(round(float(tu) * disp_w)), int(round(float(tv) * disp_h))) for tu, tv in trail_uv[-6:]]
