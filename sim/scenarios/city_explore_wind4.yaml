@@ -1,0 +1,8 @@
+name: city_explore_wind4
+level: CityEnviron
+start: {x: 0, y: 0, yaw: 0}
+wind_mps: [3, 2, 0]
+seed: 42
+mission: "Kartiere den Block vor dir bis 40 m Umkreis bei Wind mit run_explore_unknown."
+limits: {time_s: 240, battery_min_pct: 30}
+success: {min_mapped_area_m2: 380, collisions_max: 0}

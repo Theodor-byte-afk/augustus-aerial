@@ -1,0 +1,8 @@
+name: city_patrol_wind8
+level: CityEnviron
+start: {x: 0, y: 0, yaw: 0}
+wind_mps: [6, 5, 0]
+seed: 303
+mission: "Fliege eine sichere Straßen-Patrouille mit run_patrol_corridor bei starkem Wind."
+limits: {time_s: 180, battery_min_pct: 30}
+success: {min_mapped_area_m2: 180, collisions_max: 0}

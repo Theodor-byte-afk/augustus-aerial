@@ -1,0 +1,16 @@
+{
+  "id": "theodordietzel/augustus-head-yolo11n-aerial",
+  "title": "Augustus Head YOLO11n Aerial PointCloud",
+  "code_file": "train_head_yolo.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "theodordietzel/augustus-aerial-head-pointcloud"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

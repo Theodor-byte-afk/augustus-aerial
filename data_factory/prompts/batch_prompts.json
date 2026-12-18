@@ -1,0 +1,954 @@
+{
+  "schema_version": "1.0",
+  "project": "Augustus Aerial Data Factory",
+  "count": 48,
+  "seed": 42,
+  "resolution": [
+    1024,
+    576
+  ],
+  "items": [
+    {
+      "id": "aug_0000_christmas_market_bottleneck_drone_high_oblique_dusk_blue_hour",
+      "index": 0,
+      "scenario_id": "christmas_market_bottleneck",
+      "scenario_label": "Weihnachtsmarkt Engstelle & Stau",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stall",
+        "rescue_corridor"
+      ],
+      "seed": 275818574,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, crowded German Christmas market in a historic cobblestone town square, rows of wooden market stalls with warm string lights and pine garlands, dense winter crowd in dark coats, jackets and beanies tightly packed in a narrow pedestrian bottleneck between two wooden booth rows, visible heads and shoulders from above, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0001_christmas_market_vehicle_approach_mast_fixed_4k_night_warm_lights",
+      "index": 1,
+      "scenario_id": "christmas_market_vehicle_approach",
+      "scenario_label": "Weihnachtsmarkt Zufahrt & Fahrzeug-Fruehwarnung",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "car",
+        "van",
+        "truck",
+        "person",
+        "head",
+        "barrier"
+      ],
+      "seed": 1416904102,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, approach street leading directly to a German Christmas market entrance, concrete security bollards and yellow metal crowd barriers across the road, a white delivery van and dark passenger car driving on the asphalt road toward the pedestrian zone where visitors in winter jackets are walking near the entrance, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0002_festival_stage_dense_crowd_mast_fixed_4k_overcast_day",
+      "index": 2,
+      "scenario_id": "festival_stage_dense_crowd",
+      "scenario_label": "Festival Hauptbuehne dichte Menge",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stage"
+      ],
+      "seed": 1020761135,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, wide aerial overview of a large outdoor music festival ground in front of an open-air stage, vast densely packed crowd of hundreds of small pedestrians standing shoulder to shoulder, hundreds of tiny distinct heads filling the open ground from high above, thin dark metal stage barrier line visible far below, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0003_blocked_emergency_exit_drone_mid_oblique_night_warm_lights",
+      "index": 3,
+      "scenario_id": "blocked_emergency_exit",
+      "scenario_label": "Blockierter Notausgang & Fluchtweg",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "emergency_exit",
+        "rescue_corridor"
+      ],
+      "seed": 2033442054,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, wide aerial view of a busy outdoor city event plaza surrounded by temporary metal event fences and a narrow emergency exit corridor between two barriers, dense crowd of dozens of pedestrians in jackets bottlenecked directly in front of the open gate, partially blocking the narrow paved escape pathway seen clearly from above, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0004_medical_lying_person_helper_circle_drone_high_oblique_light_haze_fog",
+      "index": 4,
+      "scenario_id": "medical_lying_person_helper_circle",
+      "scenario_label": "Medizinischer Notfall (Liegende Person + Helferkreis)",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "person",
+        "lying_person",
+        "head",
+        "paramedic"
+      ],
+      "seed": 1180794232,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, busy European public plaza during an outdoor event, one person lying flat on the dark wet paving stones in the middle of a cleared small circular gap while three bystanders kneel and crouch beside them as a helper circle, surrounding pedestrians stopping and parting around the scene, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0005_counterflow_passage_drone_high_oblique_night_warm_lights",
+      "index": 5,
+      "scenario_id": "counterflow_passage",
+      "scenario_label": "Gegenstrom an Engpass / Ausgang",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "rescue_corridor"
+      ],
+      "seed": 354707445,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, narrow urban pedestrian passage flanked by stone buildings and metal crowd barriers, two dense opposing streams of people walking in opposite directions creating compression and congestion in the center of the corridor, clear asphalt margins, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0006_stadium_entry_queue_drone_mid_oblique_dusk_blue_hour",
+      "index": 6,
+      "scenario_id": "stadium_entry_queue",
+      "scenario_label": "Stadion-Vorplatz Einlass & Einsatzkraefte",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "van",
+        "barrier"
+      ],
+      "seed": 569304769,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, concrete forecourt outside a German football stadium before kickoff, dense queues of fans in dark jackets and scarves funneling through metal entry chutes, stewards in orange high-visibility vests, two parked police vans along the perimeter access lane, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0007_calm_normal_plaza_drone_high_oblique_night_warm_lights",
+      "index": 7,
+      "scenario_id": "calm_normal_plaza",
+      "scenario_label": "Normallage / Hard Negative (ruhiger Platz, freie Rettungsgasse)",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "rescue_corridor"
+      ],
+      "seed": 1133270817,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, European inner-city pedestrian square during a calm public market day, sparse to moderate groups of pedestrians walking comfortably with generous space between people, wide unobstructed 4-meter central emergency access lane clearly visible across the stone pavement, calm everyday atmosphere, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0008_christmas_market_bottleneck_drone_nadir_night_warm_lights",
+      "index": 8,
+      "scenario_id": "christmas_market_bottleneck",
+      "scenario_label": "Weihnachtsmarkt Engstelle & Stau",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stall",
+        "rescue_corridor"
+      ],
+      "seed": 1873635693,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, crowded German Christmas market in a historic cobblestone town square, rows of wooden market stalls with warm string lights and pine garlands, dense winter crowd in dark coats, jackets and beanies tightly packed in a narrow pedestrian bottleneck between two wooden booth rows, visible heads and shoulders from above, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0009_christmas_market_vehicle_approach_drone_mid_oblique_night_warm_lights",
+      "index": 9,
+      "scenario_id": "christmas_market_vehicle_approach",
+      "scenario_label": "Weihnachtsmarkt Zufahrt & Fahrzeug-Fruehwarnung",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "car",
+        "van",
+        "truck",
+        "person",
+        "head",
+        "barrier"
+      ],
+      "seed": 1302750515,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, approach street leading directly to a German Christmas market entrance, concrete security bollards and yellow metal crowd barriers across the road, a white delivery van and dark passenger car driving on the asphalt road toward the pedestrian zone where visitors in winter jackets are walking near the entrance, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0010_festival_stage_dense_crowd_drone_high_oblique_light_haze_fog",
+      "index": 10,
+      "scenario_id": "festival_stage_dense_crowd",
+      "scenario_label": "Festival Hauptbuehne dichte Menge",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stage"
+      ],
+      "seed": 908781807,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, wide aerial overview of a large outdoor music festival ground in front of an open-air stage, vast densely packed crowd of hundreds of small pedestrians standing shoulder to shoulder, hundreds of tiny distinct heads filling the open ground from high above, thin dark metal stage barrier line visible far below, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0011_blocked_emergency_exit_drone_mid_oblique_night_wet_rain",
+      "index": 11,
+      "scenario_id": "blocked_emergency_exit",
+      "scenario_label": "Blockierter Notausgang & Fluchtweg",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "emergency_exit",
+        "rescue_corridor"
+      ],
+      "seed": 2071053568,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, wide aerial view of a busy outdoor city event plaza surrounded by temporary metal event fences and a narrow emergency exit corridor between two barriers, dense crowd of dozens of pedestrians in jackets bottlenecked directly in front of the open gate, partially blocking the narrow paved escape pathway seen clearly from above, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0012_medical_lying_person_helper_circle_mast_fixed_4k_night_wet_rain",
+      "index": 12,
+      "scenario_id": "medical_lying_person_helper_circle",
+      "scenario_label": "Medizinischer Notfall (Liegende Person + Helferkreis)",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "person",
+        "lying_person",
+        "head",
+        "paramedic"
+      ],
+      "seed": 454933168,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, busy European public plaza during an outdoor event, one person lying flat on the dark wet paving stones in the middle of a cleared small circular gap while three bystanders kneel and crouch beside them as a helper circle, surrounding pedestrians stopping and parting around the scene, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0013_counterflow_passage_drone_mid_oblique_light_haze_fog",
+      "index": 13,
+      "scenario_id": "counterflow_passage",
+      "scenario_label": "Gegenstrom an Engpass / Ausgang",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "rescue_corridor"
+      ],
+      "seed": 1994926543,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, narrow urban pedestrian passage flanked by stone buildings and metal crowd barriers, two dense opposing streams of people walking in opposite directions creating compression and congestion in the center of the corridor, clear asphalt margins, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0014_stadium_entry_queue_mast_fixed_4k_light_haze_fog",
+      "index": 14,
+      "scenario_id": "stadium_entry_queue",
+      "scenario_label": "Stadion-Vorplatz Einlass & Einsatzkraefte",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "van",
+        "barrier"
+      ],
+      "seed": 1158229533,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, concrete forecourt outside a German football stadium before kickoff, dense queues of fans in dark jackets and scarves funneling through metal entry chutes, stewards in orange high-visibility vests, two parked police vans along the perimeter access lane, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0015_calm_normal_plaza_drone_nadir_night_wet_rain",
+      "index": 15,
+      "scenario_id": "calm_normal_plaza",
+      "scenario_label": "Normallage / Hard Negative (ruhiger Platz, freie Rettungsgasse)",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "rescue_corridor"
+      ],
+      "seed": 1622019657,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, European inner-city pedestrian square during a calm public market day, sparse to moderate groups of pedestrians walking comfortably with generous space between people, wide unobstructed 4-meter central emergency access lane clearly visible across the stone pavement, calm everyday atmosphere, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0016_christmas_market_bottleneck_drone_nadir_night_wet_rain",
+      "index": 16,
+      "scenario_id": "christmas_market_bottleneck",
+      "scenario_label": "Weihnachtsmarkt Engstelle & Stau",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stall",
+        "rescue_corridor"
+      ],
+      "seed": 1567615029,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, crowded German Christmas market in a historic cobblestone town square, rows of wooden market stalls with warm string lights and pine garlands, dense winter crowd in dark coats, jackets and beanies tightly packed in a narrow pedestrian bottleneck between two wooden booth rows, visible heads and shoulders from above, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0017_christmas_market_vehicle_approach_drone_nadir_night_warm_lights",
+      "index": 17,
+      "scenario_id": "christmas_market_vehicle_approach",
+      "scenario_label": "Weihnachtsmarkt Zufahrt & Fahrzeug-Fruehwarnung",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "car",
+        "van",
+        "truck",
+        "person",
+        "head",
+        "barrier"
+      ],
+      "seed": 1481579470,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, approach street leading directly to a German Christmas market entrance, concrete security bollards and yellow metal crowd barriers across the road, a white delivery van and dark passenger car driving on the asphalt road toward the pedestrian zone where visitors in winter jackets are walking near the entrance, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0018_festival_stage_dense_crowd_drone_nadir_bright_sun_shadows",
+      "index": 18,
+      "scenario_id": "festival_stage_dense_crowd",
+      "scenario_label": "Festival Hauptbuehne dichte Menge",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "bright_sun_shadows",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stage"
+      ],
+      "seed": 432068623,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, wide aerial overview of a large outdoor music festival ground in front of an open-air stage, vast densely packed crowd of hundreds of small pedestrians standing shoulder to shoulder, hundreds of tiny distinct heads filling the open ground from high above, thin dark metal stage barrier line visible far below, crisp late afternoon sunlight casting long distinct pedestrian shadows across the pavement",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0019_blocked_emergency_exit_drone_high_oblique_night_wet_rain",
+      "index": 19,
+      "scenario_id": "blocked_emergency_exit",
+      "scenario_label": "Blockierter Notausgang & Fluchtweg",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "emergency_exit",
+        "rescue_corridor"
+      ],
+      "seed": 1531146259,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, wide aerial view of a busy outdoor city event plaza surrounded by temporary metal event fences and a narrow emergency exit corridor between two barriers, dense crowd of dozens of pedestrians in jackets bottlenecked directly in front of the open gate, partially blocking the narrow paved escape pathway seen clearly from above, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0020_medical_lying_person_helper_circle_drone_nadir_light_haze_fog",
+      "index": 20,
+      "scenario_id": "medical_lying_person_helper_circle",
+      "scenario_label": "Medizinischer Notfall (Liegende Person + Helferkreis)",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "person",
+        "lying_person",
+        "head",
+        "paramedic"
+      ],
+      "seed": 669505645,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, busy European public plaza during an outdoor event, one person lying flat on the dark wet paving stones in the middle of a cleared small circular gap while three bystanders kneel and crouch beside them as a helper circle, surrounding pedestrians stopping and parting around the scene, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0021_counterflow_passage_drone_high_oblique_overcast_day",
+      "index": 21,
+      "scenario_id": "counterflow_passage",
+      "scenario_label": "Gegenstrom an Engpass / Ausgang",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "rescue_corridor"
+      ],
+      "seed": 856929437,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, narrow urban pedestrian passage flanked by stone buildings and metal crowd barriers, two dense opposing streams of people walking in opposite directions creating compression and congestion in the center of the corridor, clear asphalt margins, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0022_stadium_entry_queue_drone_nadir_light_haze_fog",
+      "index": 22,
+      "scenario_id": "stadium_entry_queue",
+      "scenario_label": "Stadion-Vorplatz Einlass & Einsatzkraefte",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "van",
+        "barrier"
+      ],
+      "seed": 2137166975,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, concrete forecourt outside a German football stadium before kickoff, dense queues of fans in dark jackets and scarves funneling through metal entry chutes, stewards in orange high-visibility vests, two parked police vans along the perimeter access lane, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0023_calm_normal_plaza_mast_fixed_4k_night_wet_rain",
+      "index": 23,
+      "scenario_id": "calm_normal_plaza",
+      "scenario_label": "Normallage / Hard Negative (ruhiger Platz, freie Rettungsgasse)",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "rescue_corridor"
+      ],
+      "seed": 1442536764,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, European inner-city pedestrian square during a calm public market day, sparse to moderate groups of pedestrians walking comfortably with generous space between people, wide unobstructed 4-meter central emergency access lane clearly visible across the stone pavement, calm everyday atmosphere, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0024_christmas_market_bottleneck_drone_high_oblique_overcast_day",
+      "index": 24,
+      "scenario_id": "christmas_market_bottleneck",
+      "scenario_label": "Weihnachtsmarkt Engstelle & Stau",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stall",
+        "rescue_corridor"
+      ],
+      "seed": 1395702503,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, crowded German Christmas market in a historic cobblestone town square, rows of wooden market stalls with warm string lights and pine garlands, dense winter crowd in dark coats, jackets and beanies tightly packed in a narrow pedestrian bottleneck between two wooden booth rows, visible heads and shoulders from above, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0025_christmas_market_vehicle_approach_mast_fixed_4k_dusk_blue_hour",
+      "index": 25,
+      "scenario_id": "christmas_market_vehicle_approach",
+      "scenario_label": "Weihnachtsmarkt Zufahrt & Fahrzeug-Fruehwarnung",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "car",
+        "van",
+        "truck",
+        "person",
+        "head",
+        "barrier"
+      ],
+      "seed": 802014424,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, approach street leading directly to a German Christmas market entrance, concrete security bollards and yellow metal crowd barriers across the road, a white delivery van and dark passenger car driving on the asphalt road toward the pedestrian zone where visitors in winter jackets are walking near the entrance, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0026_festival_stage_dense_crowd_mast_fixed_4k_night_warm_lights",
+      "index": 26,
+      "scenario_id": "festival_stage_dense_crowd",
+      "scenario_label": "Festival Hauptbuehne dichte Menge",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stage"
+      ],
+      "seed": 940912752,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, wide aerial overview of a large outdoor music festival ground in front of an open-air stage, vast densely packed crowd of hundreds of small pedestrians standing shoulder to shoulder, hundreds of tiny distinct heads filling the open ground from high above, thin dark metal stage barrier line visible far below, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0027_blocked_emergency_exit_drone_nadir_night_warm_lights",
+      "index": 27,
+      "scenario_id": "blocked_emergency_exit",
+      "scenario_label": "Blockierter Notausgang & Fluchtweg",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "emergency_exit",
+        "rescue_corridor"
+      ],
+      "seed": 1932006533,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, wide aerial view of a busy outdoor city event plaza surrounded by temporary metal event fences and a narrow emergency exit corridor between two barriers, dense crowd of dozens of pedestrians in jackets bottlenecked directly in front of the open gate, partially blocking the narrow paved escape pathway seen clearly from above, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0028_medical_lying_person_helper_circle_drone_high_oblique_bright_sun_shadows",
+      "index": 28,
+      "scenario_id": "medical_lying_person_helper_circle",
+      "scenario_label": "Medizinischer Notfall (Liegende Person + Helferkreis)",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "bright_sun_shadows",
+      "yolo_focus": [
+        "person",
+        "lying_person",
+        "head",
+        "paramedic"
+      ],
+      "seed": 1111585658,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, busy European public plaza during an outdoor event, one person lying flat on the dark wet paving stones in the middle of a cleared small circular gap while three bystanders kneel and crouch beside them as a helper circle, surrounding pedestrians stopping and parting around the scene, crisp late afternoon sunlight casting long distinct pedestrian shadows across the pavement",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0029_counterflow_passage_drone_mid_oblique_dusk_blue_hour",
+      "index": 29,
+      "scenario_id": "counterflow_passage",
+      "scenario_label": "Gegenstrom an Engpass / Ausgang",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "rescue_corridor"
+      ],
+      "seed": 969659111,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, narrow urban pedestrian passage flanked by stone buildings and metal crowd barriers, two dense opposing streams of people walking in opposite directions creating compression and congestion in the center of the corridor, clear asphalt margins, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0030_stadium_entry_queue_mast_fixed_4k_overcast_day",
+      "index": 30,
+      "scenario_id": "stadium_entry_queue",
+      "scenario_label": "Stadion-Vorplatz Einlass & Einsatzkraefte",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "van",
+        "barrier"
+      ],
+      "seed": 259954539,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, concrete forecourt outside a German football stadium before kickoff, dense queues of fans in dark jackets and scarves funneling through metal entry chutes, stewards in orange high-visibility vests, two parked police vans along the perimeter access lane, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0031_calm_normal_plaza_mast_fixed_4k_dusk_blue_hour",
+      "index": 31,
+      "scenario_id": "calm_normal_plaza",
+      "scenario_label": "Normallage / Hard Negative (ruhiger Platz, freie Rettungsgasse)",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "rescue_corridor"
+      ],
+      "seed": 532473262,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, European inner-city pedestrian square during a calm public market day, sparse to moderate groups of pedestrians walking comfortably with generous space between people, wide unobstructed 4-meter central emergency access lane clearly visible across the stone pavement, calm everyday atmosphere, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0032_christmas_market_bottleneck_drone_nadir_overcast_day",
+      "index": 32,
+      "scenario_id": "christmas_market_bottleneck",
+      "scenario_label": "Weihnachtsmarkt Engstelle & Stau",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stall",
+        "rescue_corridor"
+      ],
+      "seed": 482633863,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, crowded German Christmas market in a historic cobblestone town square, rows of wooden market stalls with warm string lights and pine garlands, dense winter crowd in dark coats, jackets and beanies tightly packed in a narrow pedestrian bottleneck between two wooden booth rows, visible heads and shoulders from above, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0033_christmas_market_vehicle_approach_drone_nadir_night_wet_rain",
+      "index": 33,
+      "scenario_id": "christmas_market_vehicle_approach",
+      "scenario_label": "Weihnachtsmarkt Zufahrt & Fahrzeug-Fruehwarnung",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_wet_rain",
+      "yolo_focus": [
+        "car",
+        "van",
+        "truck",
+        "person",
+        "head",
+        "barrier"
+      ],
+      "seed": 137594574,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, approach street leading directly to a German Christmas market entrance, concrete security bollards and yellow metal crowd barriers across the road, a white delivery van and dark passenger car driving on the asphalt road toward the pedestrian zone where visitors in winter jackets are walking near the entrance, rainy night, wet glistening cobblestones reflecting warm streetlamps and vehicle headlights, light rain streaks",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0034_festival_stage_dense_crowd_drone_high_oblique_bright_sun_shadows",
+      "index": 34,
+      "scenario_id": "festival_stage_dense_crowd",
+      "scenario_label": "Festival Hauptbuehne dichte Menge",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "bright_sun_shadows",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stage"
+      ],
+      "seed": 726133229,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, wide aerial overview of a large outdoor music festival ground in front of an open-air stage, vast densely packed crowd of hundreds of small pedestrians standing shoulder to shoulder, hundreds of tiny distinct heads filling the open ground from high above, thin dark metal stage barrier line visible far below, crisp late afternoon sunlight casting long distinct pedestrian shadows across the pavement",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0035_blocked_emergency_exit_mast_fixed_4k_night_warm_lights",
+      "index": 35,
+      "scenario_id": "blocked_emergency_exit",
+      "scenario_label": "Blockierter Notausgang & Fluchtweg",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "emergency_exit",
+        "rescue_corridor"
+      ],
+      "seed": 45270732,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, wide aerial view of a busy outdoor city event plaza surrounded by temporary metal event fences and a narrow emergency exit corridor between two barriers, dense crowd of dozens of pedestrians in jackets bottlenecked directly in front of the open gate, partially blocking the narrow paved escape pathway seen clearly from above, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0036_medical_lying_person_helper_circle_drone_nadir_overcast_day",
+      "index": 36,
+      "scenario_id": "medical_lying_person_helper_circle",
+      "scenario_label": "Medizinischer Notfall (Liegende Person + Helferkreis)",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "person",
+        "lying_person",
+        "head",
+        "paramedic"
+      ],
+      "seed": 1263483345,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, busy European public plaza during an outdoor event, one person lying flat on the dark wet paving stones in the middle of a cleared small circular gap while three bystanders kneel and crouch beside them as a helper circle, surrounding pedestrians stopping and parting around the scene, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0037_counterflow_passage_drone_high_oblique_bright_sun_shadows",
+      "index": 37,
+      "scenario_id": "counterflow_passage",
+      "scenario_label": "Gegenstrom an Engpass / Ausgang",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "bright_sun_shadows",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "rescue_corridor"
+      ],
+      "seed": 1189637409,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, narrow urban pedestrian passage flanked by stone buildings and metal crowd barriers, two dense opposing streams of people walking in opposite directions creating compression and congestion in the center of the corridor, clear asphalt margins, crisp late afternoon sunlight casting long distinct pedestrian shadows across the pavement",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0038_stadium_entry_queue_drone_mid_oblique_light_haze_fog",
+      "index": 38,
+      "scenario_id": "stadium_entry_queue",
+      "scenario_label": "Stadion-Vorplatz Einlass & Einsatzkraefte",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "van",
+        "barrier"
+      ],
+      "seed": 494267625,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, concrete forecourt outside a German football stadium before kickoff, dense queues of fans in dark jackets and scarves funneling through metal entry chutes, stewards in orange high-visibility vests, two parked police vans along the perimeter access lane, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0039_calm_normal_plaza_drone_nadir_light_haze_fog",
+      "index": 39,
+      "scenario_id": "calm_normal_plaza",
+      "scenario_label": "Normallage / Hard Negative (ruhiger Platz, freie Rettungsgasse)",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "rescue_corridor"
+      ],
+      "seed": 1263765529,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, European inner-city pedestrian square during a calm public market day, sparse to moderate groups of pedestrians walking comfortably with generous space between people, wide unobstructed 4-meter central emergency access lane clearly visible across the stone pavement, calm everyday atmosphere, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0040_christmas_market_bottleneck_drone_high_oblique_light_haze_fog",
+      "index": 40,
+      "scenario_id": "christmas_market_bottleneck",
+      "scenario_label": "Weihnachtsmarkt Engstelle & Stau",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "light_haze_fog",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stall",
+        "rescue_corridor"
+      ],
+      "seed": 473013243,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, crowded German Christmas market in a historic cobblestone town square, rows of wooden market stalls with warm string lights and pine garlands, dense winter crowd in dark coats, jackets and beanies tightly packed in a narrow pedestrian bottleneck between two wooden booth rows, visible heads and shoulders from above, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0041_christmas_market_vehicle_approach_drone_mid_oblique_dusk_blue_hour",
+      "index": 41,
+      "scenario_id": "christmas_market_vehicle_approach",
+      "scenario_label": "Weihnachtsmarkt Zufahrt & Fahrzeug-Fruehwarnung",
+      "viewpoint_id": "drone_mid_oblique",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "car",
+        "van",
+        "truck",
+        "person",
+        "head",
+        "barrier"
+      ],
+      "seed": 15542219,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, elevated drone camera from 22 meters altitude looking down at 50 degree angle, crisp head details, approach street leading directly to a German Christmas market entrance, concrete security bollards and yellow metal crowd barriers across the road, a white delivery van and dark passenger car driving on the asphalt road toward the pedestrian zone where visitors in winter jackets are walking near the entrance, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0042_festival_stage_dense_crowd_drone_nadir_night_warm_lights",
+      "index": 42,
+      "scenario_id": "festival_stage_dense_crowd",
+      "scenario_label": "Festival Hauptbuehne dichte Menge",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "stage"
+      ],
+      "seed": 152556491,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, wide aerial overview of a large outdoor music festival ground in front of an open-air stage, vast densely packed crowd of hundreds of small pedestrians standing shoulder to shoulder, hundreds of tiny distinct heads filling the open ground from high above, thin dark metal stage barrier line visible far below, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0043_blocked_emergency_exit_drone_high_oblique_bright_sun_shadows",
+      "index": 43,
+      "scenario_id": "blocked_emergency_exit",
+      "scenario_label": "Blockierter Notausgang & Fluchtweg",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "bright_sun_shadows",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "emergency_exit",
+        "rescue_corridor"
+      ],
+      "seed": 1520176855,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, wide aerial view of a busy outdoor city event plaza surrounded by temporary metal event fences and a narrow emergency exit corridor between two barriers, dense crowd of dozens of pedestrians in jackets bottlenecked directly in front of the open gate, partially blocking the narrow paved escape pathway seen clearly from above, crisp late afternoon sunlight casting long distinct pedestrian shadows across the pavement",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0044_medical_lying_person_helper_circle_drone_high_oblique_overcast_day",
+      "index": 44,
+      "scenario_id": "medical_lying_person_helper_circle",
+      "scenario_label": "Medizinischer Notfall (Liegende Person + Helferkreis)",
+      "viewpoint_id": "drone_high_oblique",
+      "lighting_id": "overcast_day",
+      "yolo_focus": [
+        "person",
+        "lying_person",
+        "head",
+        "paramedic"
+      ],
+      "seed": 1355383291,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high oblique drone camera from 40 meters altitude looking down at 65 degree angle, busy European public plaza during an outdoor event, one person lying flat on the dark wet paving stones in the middle of a cleared small circular gap while three bystanders kneel and crouch beside them as a helper circle, surrounding pedestrians stopping and parting around the scene, flat overcast European winter daylight, soft diffused shadows, cool natural colors, muted contrast",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0045_counterflow_passage_mast_fixed_4k_dusk_blue_hour",
+      "index": 45,
+      "scenario_id": "counterflow_passage",
+      "scenario_label": "Gegenstrom an Engpass / Ausgang",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "dusk_blue_hour",
+      "yolo_focus": [
+        "head",
+        "person",
+        "barrier",
+        "rescue_corridor"
+      ],
+      "seed": 126530448,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, narrow urban pedestrian passage flanked by stone buildings and metal crowd barriers, two dense opposing streams of people walking in opposite directions creating compression and congestion in the center of the corridor, clear asphalt margins, cold blue-hour dusk twilight, dim ambient sky with glowing market lights and headlights switching on",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0046_stadium_entry_queue_drone_nadir_night_warm_lights",
+      "index": 46,
+      "scenario_id": "stadium_entry_queue",
+      "scenario_label": "Stadion-Vorplatz Einlass & Einsatzkraefte",
+      "viewpoint_id": "drone_nadir",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "van",
+        "barrier"
+      ],
+      "seed": 491748746,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, near top-down vertical aerial drone view from 30 meters altitude looking straight down at 85 degrees, concrete forecourt outside a German football stadium before kickoff, dense queues of fans in dark jackets and scarves funneling through metal entry chutes, stewards in orange high-visibility vests, two parked police vans along the perimeter access lane, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    },
+    {
+      "id": "aug_0047_calm_normal_plaza_mast_fixed_4k_night_warm_lights",
+      "index": 47,
+      "scenario_id": "calm_normal_plaza",
+      "scenario_label": "Normallage / Hard Negative (ruhiger Platz, freie Rettungsgasse)",
+      "viewpoint_id": "mast_fixed_4k",
+      "lighting_id": "night_warm_lights",
+      "yolo_focus": [
+        "head",
+        "person",
+        "car",
+        "rescue_corridor"
+      ],
+      "seed": 144841091,
+      "width": 1024,
+      "height": 576,
+      "positive_prompt": "raw unedited aerial drone photograph captured on DJI Mavic Pro 1/2.3-inch CMOS sensor, 28mm equivalent wide-angle lens, natural dynamic range, subtle digital sharpness, documentary surveillance realism, authentic European architecture and clothing, no cinematic color grading, high-mounted fixed 4K surveillance mast camera at 12 meters height angled downward at 35 degrees, European inner-city pedestrian square during a calm public market day, sparse to moderate groups of pedestrians walking comfortably with generous space between people, wide unobstructed 4-meter central emergency access lane clearly visible across the stone pavement, calm everyday atmosphere, winter night lighting, warm amber sodium streetlights and fairy lights, realistic slight high-ISO sensor grain",
+      "negative_prompt": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy"
+    }
+  ]
+}

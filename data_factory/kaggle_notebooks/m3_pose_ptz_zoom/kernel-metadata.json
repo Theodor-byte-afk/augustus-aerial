@@ -1,0 +1,16 @@
+{
+  "id": "theodordietzel/augustus-m3-pose-ptz-situational-yolo11s",
+  "title": "Augustus M3 Pose PTZ Situational YOLO11s",
+  "code_file": "augustus_m3_pose_ptz_situational.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "theodordietzel/augustus-aerial-synthetic-crowd-datasets"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

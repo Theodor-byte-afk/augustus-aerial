@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mavic_situation_map_v1",
+  "title": "Augustus Live GPS Situation Map (LJ3)",
+  "description": "Anonymisierte Live-Lagekarte (1 Hz) mit GPS-Zonen, 5m-Dichtezellen, Gruppen-Tracks, Ereignissen und Einsatzkräften. Keine biometrischen oder personenbezogenen Daten.",
+  "type": "object",
+  "required": ["schema", "t", "ts", "source", "alt_agl_m", "home_gps", "zones", "cells", "tracks", "events", "units"],
+  "properties": {
+    "schema": { "const": "augustus_situation_map_v1" },
+    "t": { "type": "string", "format": "date-time" },
+    "ts": { "type": "number" },
+    "source": { "type": "string" },
+    "alt_agl_m": { "type": "number" },
+    "data_age_s": { "type": "number" },
+    "home_gps": {
+      "type": "object",
+      "required": ["lat", "lon"],
+      "properties": {
+        "lat": { "type": "number" },
+        "lon": { "type": "number" }
+      }
+    },
+    "zones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "name", "poly", "t"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "enum": ["stand", "stage", "exit", "barrier", "restricted", "access", "geofence"] },
+          "name": { "type": "string" },
+          "poly": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
+          "t": { "type": "string" }
+        }
+      }
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "lat", "lon", "size_m", "density_pm2", "density_trend", "flow_mps", "flow_var", "t"],
+        "properties": {
+          "id": { "type": "string" },
+          "lat": { "type": "number" },
+          "lon": { "type": "number" },
+          "enu_m": { "type": "array", "items": { "type": "number" } },
+          "size_m": { "type": "number" },
+          "count": { "type": "integer" },
+          "density_pm2": { "type": "number" },
+          "density_trend": { "type": "number" },
+          "flow_mps": { "type": "number" },
+          "flow_var": { "type": "number" },
+          "crowd_pressure": { "type": "number" },
+          "t": { "type": "string" }
+        }
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "cls", "lat", "lon", "speed_mps", "t"],
+        "properties": {
+          "id": { "type": "integer" },
+          "cls": { "type": "string" },
+          "n": { "type": "integer" },
+          "lat": { "type": "number" },
+          "lon": { "type": "number" },
+          "enu_m": { "type": "array", "items": { "type": "number" } },
+          "speed_mps": { "type": "number" },
+          "heading_deg": { "type": ["number", "null"] },
+          "t": { "type": "string" }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "cell", "type", "lat", "lon", "since_s", "t"],
+        "properties": {
+          "id": { "type": "string" },
+          "cell": { "type": "string" },
+          "type": { "type": "string" },
+          "lat": { "type": "number" },
+          "lon": { "type": "number" },
+          "enu_m": { "type": "array", "items": { "type": "number" } },
+          "since_s": { "type": "number" },
+          "metrics": { "type": "object" },
+          "t": { "type": "string" }
+        }
+      }
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "lat", "lon", "status", "t"],
+        "properties": {
+          "id": { "type": "string" },
+          "role": { "type": "string", "enum": ["security", "police", "medical"] },
+          "lat": { "type": "number" },
+          "lon": { "type": "number" },
+          "enu_m": { "type": "array", "items": { "type": "number" } },
+          "status": { "type": "string", "enum": ["free", "dispatched", "busy"] },
+          "t": { "type": "string" }
+        }
+      }
+    }
+  }
+}

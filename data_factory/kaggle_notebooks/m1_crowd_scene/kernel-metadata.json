@@ -1,0 +1,18 @@
+{
+  "id": "theodordietzel/augustus-m1-crowd-scene-v2",
+  "title": "Augustus M1 Crowd Scene YOLO11s 1280 v2",
+  "code_file": "augustus_m1_crowd_scene_v2.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "theodordietzel/augustus-aerial-synthetic-crowd-datasets",
+    "theodordietzel/augustus-events-sim-crowd-pc",
+    "menhari/crowd-human-crowd-detection"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

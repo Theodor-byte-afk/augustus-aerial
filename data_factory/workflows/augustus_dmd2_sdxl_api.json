@@ -1,0 +1,193 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "RealVisXL_V5.0_fp16.safetensors"
+    }
+  },
+  "2": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "sdxl_vae_fp16_fix.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "LoraLoader",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "clip": [
+        "1",
+        1
+      ],
+      "lora_name": "dmd2_sdxl_4step_lora_fp16.safetensors",
+      "strength_model": 1.0,
+      "strength_clip": 1.0
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "raw unedited elevated 4K PTZ security camera telephoto zoom still, mounted at 8 to 14 meters height, sharp natural focus on full human bodies and limbs, documentary surveillance realism, authentic European winter and event clothing, natural street lighting, no cinematic bokeh, no color grading, elevated PTZ camera zoom crop from 8 meters distance looking down at 25 degree angle, large clear full-body figures, clear telephoto surveillance view of an unconscious person lying flat on their side on dark cobblestone pavement during an outdoor European event, full body, head, torso, arms and legs clearly visible on the ground, several pedestrians walking past 3 meters away in winter coats, evening light mist and mild haze softly diffusing floodlights and distant structures",
+      "clip": [
+        "3",
+        1
+      ]
+    }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "3d render, CGI, unreal engine, video game, cartoon, anime, illustration, painting, oil painting, plastic skin, overly glossy, bokeh blur, tilt-shift miniature, fisheye distortion, watermark, text overlay, HUD, UI elements, timestamp text, bounding boxes, lowres, jpeg artifacts, deformed limbs, extra arms, extra legs, floating people, duplicate cloned faces, surreal, sci-fi, fantasy",
+      "clip": [
+        "3",
+        1
+      ]
+    }
+  },
+  "6": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 576,
+      "batch_size": 1
+    }
+  },
+  "20": {
+    "class_type": "IPAdapterModelLoader",
+    "inputs": {
+      "ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"
+    }
+  },
+  "21": {
+    "class_type": "CLIPVisionLoader",
+    "inputs": {
+      "clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+    }
+  },
+  "22": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "augustus_factory/sample_mavic_ref.jpg"
+    }
+  },
+  "23": {
+    "class_type": "IPAdapterAdvanced",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "ipadapter": [
+        "20",
+        0
+      ],
+      "clip_vision": [
+        "21",
+        0
+      ],
+      "image": [
+        "22",
+        0
+      ],
+      "weight": 0.25,
+      "weight_type": "style transfer",
+      "combine_embeds": "concat",
+      "start_at": 0.0,
+      "end_at": 0.85,
+      "embeds_scaling": "V only"
+    }
+  },
+  "30": {
+    "class_type": "ControlNetLoader",
+    "inputs": {
+      "control_net_name": "diffusers_xl_depth_mid.safetensors"
+    }
+  },
+  "31": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "augustus_factory/sample_depth.png"
+    }
+  },
+  "32": {
+    "class_type": "ControlNetApplyAdvanced",
+    "inputs": {
+      "positive": [
+        "4",
+        0
+      ],
+      "negative": [
+        "5",
+        0
+      ],
+      "control_net": [
+        "30",
+        0
+      ],
+      "image": [
+        "31",
+        0
+      ],
+      "strength": 0.38,
+      "start_percent": 0.0,
+      "end_percent": 0.6,
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "40": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "23",
+        0
+      ],
+      "positive": [
+        "32",
+        0
+      ],
+      "negative": [
+        "32",
+        1
+      ],
+      "latent_image": [
+        "6",
+        0
+      ],
+      "seed": 1939843989,
+      "steps": 4,
+      "cfg": 1.0,
+      "sampler_name": "lcm",
+      "scheduler": "sgm_uniform",
+      "denoise": 1.0
+    }
+  },
+  "41": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "40",
+        0
+      ],
+      "vae": [
+        "2",
+        0
+      ]
+    }
+  },
+  "42": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "41",
+        0
+      ],
+      "filename_prefix": "augustus"
+    }
+  }
+}

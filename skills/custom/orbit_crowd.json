@@ -1,0 +1,24 @@
+{
+  "name": "orbit_crowd",
+  "description": "Umkreist eine Menschenmenge in sicherem Radius auf konstanter Hoehe mit einem Foto pro Sektor, ohne die Menge zu ueberfliegen.",
+  "stage": "draft",
+  "created_at": "2026-12-09 18:29:23",
+  "dry_run_actions": [
+    "ensure_airborne(12.0)",
+    "set_altitude(12.0)",
+    "set_gimbal(-42.0)",
+    "turn(+45.0)",
+    "move_forward(0.8)",
+    "turn(+45.0)",
+    "move_forward(0.8)",
+    "turn(+45.0)",
+    "move_forward(0.8)",
+    "turn(+45.0)",
+    "move_forward(0.8)",
+    "set_gimbal(-42.0)"
+  ],
+  "dry_run_result": {
+    "ok": true,
+    "summary": "Orbit: 4/4 Sektoren, Radius 10.0m, Hoehe 18.0m"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "mini_check_spin",
+  "description": "Startet auf 3.5m, dreht 2x30 Grad rechts, macht 1 Foto und bleibt im Hover.",
+  "created_at": "2026-12-06 20:50:38",
+  "dry_run_actions": [
+    "ensure_airborne(3.5)",
+    "set_altitude(3.5)",
+    "turn(+30.0)",
+    "turn(+30.0)",
+    "take_photo()",
+    "hover()"
+  ],
+  "dry_run_result": {
+    "ok": true,
+    "summary": "Check-Spin fertig: 2x30 Grad rechts, Foto gespart, Hover auf 3.5m (Kurs None Grad)"
+  }
+}

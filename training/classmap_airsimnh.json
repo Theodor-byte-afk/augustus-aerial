@@ -1,0 +1,9 @@
+{
+  "person": "(EvScene_Crowd|CrowdAgent|BicycleMan|person|pedestrian|human|character|npc|crowd|walker|bp_ped)",
+  "bicycle": "(^$)",
+  "car": "(Car_[0-9]|EvScene_Car|EvScene_SUV|EvScene_Hatch|EvScene_Police|DynCar|DynSUV|DynHatch|006_Hatchback|009_SUV|Saloon_ISM|Vehicle_Police|sedan|hatchback)",
+  "van": "(van|minibus|transporter)",
+  "truck": "(EvScene_Amb|EvScene_Truck|Ambulance|boxtruck|truck|lorry|lkw|CrowdAmb)",
+  "bus": "(EvScene_Bus|Schoolbus|^bus|_bus|bus_)",
+  "motorcycle": "(motorcycle|motorbike|scooter)"
+}

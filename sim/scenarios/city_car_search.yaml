@@ -1,0 +1,8 @@
+name: city_car_search
+level: CityEnviron
+start: {x: 0, y: 0, yaw: 0}
+wind_mps: [0, 0, 0]
+seed: 202
+mission: "Suche ein Auto mit run_search_grid, mache ein Foto und melde Position in der 3D-Karte."
+limits: {time_s: 240, battery_min_pct: 30}
+success: {min_mapped_area_m2: 200, collisions_max: 0}

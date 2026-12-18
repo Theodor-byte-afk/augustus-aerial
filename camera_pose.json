@@ -1,0 +1,12 @@
+{
+  "_hinweis": "Feste Kamerapose pro Video/Kamera. height_m = Kamerahöhe über Boden, pitch_deg < 0 = Blick nach unten. Ohne Eintrag wird geschätzt (unzuverlässig). Per POST /api/camera_pose überschreibbar.",
+  "default": null,
+  "videos": {
+    "christmas_market_aerial.mp4": {
+      "height_m": 11.9,
+      "pitch_deg": -1.7,
+      "fov_h_deg": 72.0,
+      "_quelle": "Aus 33 Fußgänger-Boxen (Crowd-Modell, Personenhöhe 1.7 m): H=11.9 m (P10-P90: 10.4-13.7), Horizont Zeile 334/720 (305-357). FOV 72° angenommen. Bitte mit echten Werten ersetzen, falls bekannt."
+    }
+  }
+}

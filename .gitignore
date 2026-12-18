@@ -1,0 +1,83 @@
+# ============================================================
+# Augustus Aerial – .gitignore
+# Code, Konfiguration, Tests und Doku kommen ins Repo.
+# Große Daten, Modelle, Simulatoren und Geheimnisse NICHT.
+# ============================================================
+
+# --- Geheimnisse & lokale Konfiguration ---
+.env
+*.key
+kaggle.json
+inst_user_settings.tmp
+
+# --- Modelle & Gewichte (liegen lokal bzw. auf Kaggle) ---
+*.pt
+*.pth
+*.onnx
+*.gguf
+*.safetensors
+*.ckpt
+*.engine
+*.apk
+
+# --- Große Daten, Logs, Laufzeit-Zustand ---
+dataset/
+runs/
+memory/
+maps/
+logs/
+photos/
+*.npy
+*.npz
+*.ply
+*.jsonl
+*.db
+*.sqlite
+
+# --- Simulatoren (Gigabytes) ---
+sim/*.zip
+sim/AirSimNH/
+sim/CityEnviron/
+sim/CARLA_*/
+
+# --- Lokales LLM ---
+local_llm/models/
+local_llm/bin/
+
+# --- Data Factory: nur Skripte, Prompts und Workflows versionieren ---
+data_factory/.venv/
+data_factory/ComfyUI/
+data_factory/output*/
+data_factory/dataset_*/
+data_factory/trained_models/
+data_factory/kaggle_bundle/
+data_factory/inputs/
+
+# --- Eigenständige Repos (haben eigenes .git) ---
+rosettadrone/
+
+# --- Ablage / Tool-Ausgaben ---
+Claude outputs/
+brain/.obsidian/workspace*
+obsidian_brain/.obsidian/workspace*
+training/kaggle_v*_log/
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# --- Agenten-Arbeitsbäume (falls innerhalb angelegt) ---
+.worktrees/
+
+# --- Editor / OS ---
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# Setup-Protokoll
+setup_git_log.txt

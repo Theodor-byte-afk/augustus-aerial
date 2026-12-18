@@ -1,0 +1,8 @@
+name: nh_explore_wind4
+level: AirSimNH
+start: {x: 0, y: 0, yaw: 0}
+wind_mps: [3, 2, 0]
+seed: 43
+mission: "Kartiere die Vorstadt bei 4 m/s Seitenwind mit run_explore_unknown."
+limits: {time_s: 240, battery_min_pct: 30}
+success: {min_mapped_area_m2: 320, collisions_max: 0}

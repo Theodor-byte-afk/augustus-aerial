@@ -1,0 +1,2120 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Augustus Aerial — Command &amp; Control</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: #0f141c;
+      --surface-2: #151c26;
+      --steel: #1a222c;
+      --steel-hover: #222d3b;
+      --border: #1f2a38;
+      --border-strong: #2b394c;
+      --text: #e8edf2;
+      --muted: #8291a3;
+      --dim: #556375;
+      --cyan: #3fd5e8;
+      --cyan-soft: rgba(63, 213, 232, 0.12);
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+      --sans: "Space Grotesk", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #232f3e; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #314257; }
+
+    /* Top Telemetry & Navigation Bar */
+    .topbar {
+      height: 44px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 210px;
+    }
+    .brand-title {
+      font-weight: 700;
+      font-size: 12.5px;
+      letter-spacing: 0.14em;
+      color: var(--text);
+      text-transform: uppercase;
+    }
+    .brand-sub {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+      border-left: 1px solid var(--border-strong);
+      padding-left: 8px;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+      flex-shrink: 0;
+    }
+    .status-dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(34, 197, 94, 0.5); }
+    .status-dot.err { background: var(--red); }
+
+    .telem-bar {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .telem-item {
+      padding: 0 11px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .telem-item:last-child { border-right: none; }
+    .telem-item .k { color: var(--dim); font-size: 10px; letter-spacing: 0.06em; }
+    .telem-item .v { color: var(--text); font-weight: 500; }
+    .telem-item .v.accent { color: var(--cyan); }
+
+    .view-switcher {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .view-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      padding: 5px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .view-btn:hover { color: var(--text); }
+    .view-btn.active {
+      background: var(--steel);
+      color: var(--cyan);
+      box-shadow: inset 0 0 0 1px rgba(63, 213, 232, 0.28);
+    }
+
+    /* Main Workspace Layout */
+    .workspace {
+      height: calc(100vh - 44px);
+      display: grid;
+      grid-template-columns: 1fr 380px;
+    }
+    .workspace.fullscreen-3d {
+      grid-template-columns: 1fr 0px;
+    }
+    .workspace.fullscreen-3d .sidebar { display: none; }
+
+    /* Left Primary Stage */
+    .stage-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg);
+    }
+    .stage-main {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: #070a0e;
+      overflow: hidden;
+    }
+
+    /* View A: Live Video Feed */
+    .stage-view {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+    }
+    .stage-view.active { display: flex; }
+
+    .video-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #070a0e;
+      overflow: hidden;
+    }
+    #videoFeed {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .hud-tl {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      pointer-events: none;
+    }
+    .hud-tr {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      pointer-events: none;
+    }
+    .hud-bl {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      max-width: 440px;
+      pointer-events: none;
+    }
+    .hud-tag {
+      background: rgba(11, 15, 20, 0.82);
+      border: 1px solid rgba(43, 57, 76, 0.9);
+      backdrop-filter: blur(6px);
+      padding: 4px 9px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text);
+      letter-spacing: 0.03em;
+    }
+    .hud-tag.cyan { border-color: rgba(63, 213, 232, 0.4); color: var(--cyan); }
+    .hud-tag.muted { color: var(--muted); }
+    .plan-card {
+      background: rgba(11, 15, 20, 0.84);
+      border: 1px solid var(--border-strong);
+      border-left: 2px solid var(--cyan);
+      padding: 7px 10px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .plan-card .plan-head {
+      font-size: 10px;
+      color: var(--cyan);
+      letter-spacing: 0.08em;
+      margin-bottom: 2px;
+    }
+
+    /* Compact Tactical Radar (bottom-right of video) */
+    .radar-overlay {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      width: 176px;
+      height: 176px;
+      background: rgba(11, 15, 20, 0.84);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+    }
+    .radar-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    #worldMapCanvas {
+      width: 100%;
+      flex: 1;
+      display: block;
+    }
+
+    /* View B: Full Interactive 3D Map */
+    .map3d-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .btn-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .map3d-canvas-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    #map3dCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #map3dCanvas:active { cursor: grabbing; }
+    .map3d-hud-top {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+    .map3d-legend {
+      position: absolute;
+      bottom: 10px;
+      left: 12px;
+      background: rgba(11, 15, 20, 0.85);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      pointer-events: none;
+    }
+    .swatch {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .map3d-raw-drawer {
+      max-height: 200px;
+      overflow: auto;
+      background: #080b10;
+      border-top: 1px solid var(--border);
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: #9be7f2;
+      white-space: pre-wrap;
+      word-break: break-all;
+      display: none;
+    }
+
+    /* Clean Single Primary Control Bar */
+    .control-bar {
+      height: 44px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 10px;
+      overflow-x: auto;
+    }
+    .ctrl-divider {
+      width: 1px;
+      height: 20px;
+      background: var(--border-strong);
+      margin: 0 4px;
+    }
+    .btn {
+      background: var(--steel);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 5px 10px;
+      font-family: var(--sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s, border-color 0.14s, color 0.14s;
+    }
+    .btn:hover { background: var(--steel-hover); border-color: #3c4f67; }
+    .btn.active {
+      background: var(--cyan-soft);
+      border-color: rgba(63, 213, 232, 0.55);
+      color: var(--cyan);
+    }
+    .btn.mono { font-family: var(--mono); font-size: 11px; }
+    .btn.danger {
+      background: rgba(239, 68, 68, 0.08);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    .btn.danger:hover { background: var(--red); border-color: var(--red); color: #fff; }
+    .btn.primary {
+      background: var(--cyan);
+      border-color: var(--cyan);
+      color: #071017;
+      font-weight: 600;
+    }
+    .btn.primary:hover { background: #64e0f0; }
+    .btn.approve {
+      background: rgba(34, 197, 94, 0.12);
+      border-color: rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+    .btn.approve:hover { background: var(--green); color: #05140a; }
+    .seg {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg .btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    .seg .btn.active {
+      background: var(--steel);
+      color: var(--text);
+    }
+
+    /* Collapsible Secondary Drawer */
+    .adv-drawer {
+      display: none;
+      background: #0c1118;
+      border-top: 1px solid var(--border);
+      padding: 12px 14px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .adv-drawer.open { display: grid; }
+    .adv-col-title {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--dim);
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      margin-bottom: 7px;
+    }
+    .adv-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .adv-select {
+      background: var(--steel);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      outline: none;
+    }
+
+    /* Command Input Bar */
+    .cmd-bar {
+      height: 44px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      gap: 8px;
+    }
+    .cmd-prompt {
+      font-family: var(--mono);
+      color: var(--cyan);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    #cmdInput {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      outline: none;
+    }
+    #cmdInput::placeholder { color: var(--dim); }
+
+    /* Right Operations Sidebar */
+    .sidebar {
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .tab {
+      flex: 1;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      padding: 11px 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active {
+      color: var(--text);
+      border-bottom-color: var(--cyan);
+    }
+    .tab-badge {
+      background: var(--red);
+      color: #fff;
+      font-size: 9.5px;
+      padding: 1px 5px;
+      border-radius: 10px;
+      display: none;
+    }
+    .pane {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pane.active { display: flex; }
+
+    /* Cards inside Right Sidebar */
+    .sec-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .card.alert-high { border-left: 3px solid var(--red); }
+    .card.alert-med { border-left: 3px solid var(--amber); }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .card-title { font-weight: 600; font-size: 12px; color: var(--text); }
+    .card-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.45; }
+    .card-note {
+      font-size: 11px;
+      color: #b7c7da;
+      line-height: 1.45;
+      background: rgba(11, 15, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 6px 8px;
+    }
+    .card-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .card-actions .btn { flex: 1; text-align: center; padding: 5px 8px; }
+    .empty-state {
+      border: 1px dashed var(--border-strong);
+      border-radius: 6px;
+      padding: 18px 12px;
+      text-align: center;
+      color: var(--dim);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    /* Log entries */
+    .log-filter {
+      display: flex;
+      gap: 4px;
+    }
+    .log-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 2px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 7px 9px;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .log-row.l2 { border-left-color: var(--cyan); }
+    .log-row.l1 { border-left-color: var(--green); font-family: var(--mono); font-size: 10.5px; }
+    .log-row.pilot { border-left-color: var(--amber); }
+    .log-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      color: var(--dim);
+      margin-bottom: 3px;
+      letter-spacing: 0.05em;
+    }
+
+    .track-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .note-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .note-view {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      color: #c7d4e4;
+    }
+  </style>
+</head>
+<body>
+  <!-- Top Avionics & View Header -->
+  <header class="topbar">
+    <div class="brand">
+      <!-- Augustus Aerial 13-Dot "A" Geometric Mark -->
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="3" r="1.7" fill="#3FD5E8"/>
+        <circle cx="9.6" cy="7.2" r="1.5" fill="#E8EDF2"/>
+        <circle cx="14.4" cy="7.2" r="1.5" fill="#E8EDF2"/>
+        <circle cx="7.4" cy="11.4" r="1.5" fill="#E8EDF2"/>
+        <circle cx="16.6" cy="11.4" r="1.5" fill="#E8EDF2"/>
+        <circle cx="5.2" cy="15.6" r="1.5" fill="#E8EDF2"/>
+        <circle cx="9.8" cy="15.6" r="1.4" fill="#3FD5E8"/>
+        <circle cx="14.2" cy="15.6" r="1.4" fill="#3FD5E8"/>
+        <circle cx="18.8" cy="15.6" r="1.5" fill="#E8EDF2"/>
+        <circle cx="3.2" cy="19.8" r="1.5" fill="#8A97A6"/>
+        <circle cx="7.6" cy="19.8" r="1.3" fill="#8A97A6"/>
+        <circle cx="16.4" cy="19.8" r="1.3" fill="#8A97A6"/>
+        <circle cx="20.8" cy="19.8" r="1.5" fill="#8A97A6"/>
+      </svg>
+      <span class="brand-title">Augustus Aerial</span>
+      <span class="status-dot" id="droneDot"></span>
+      <span class="brand-sub" id="pillMode">STANDBY</span>
+    </div>
+
+    <div class="telem-bar">
+      <div class="telem-item"><span class="k">ALT</span><span class="v" id="pillAlt">0.0m</span></div>
+      <div class="telem-item"><span class="k">HDG</span><span class="v" id="pillHdg">0°</span></div>
+      <div class="telem-item"><span class="k">GIMBAL</span><span class="v" id="pillGimbal">-45°</span></div>
+      <div class="telem-item"><span class="k">FRONT</span><span class="v" id="pillFront">--</span></div>
+      <div class="telem-item"><span class="k">ULTRA</span><span class="v" id="pillUltra">--</span></div>
+      <div class="telem-item"><span class="k">STATUS</span><span class="v accent" id="pillSup">IDLE</span></div>
+    </div>
+
+    <div class="view-switcher">
+      <button class="view-btn active" id="btnViewLive" onclick="setMainView('live')">LIVE FEED</button>
+      <button class="view-btn" id="btnViewMap3d" onclick="setMainView('map3d')">3D KARTE</button>
+    </div>
+  </header>
+
+  <div class="workspace" id="workspaceRoot">
+    <!-- Left Primary Stage -->
+    <section class="stage-col">
+      <div class="stage-main">
+        <!-- View 1: Live Video & Tactical Radar -->
+        <div class="stage-view active" id="viewLive">
+          <div class="video-wrap">
+            <img id="videoFeed" src="/api/vision/video_feed" alt="Live Sensor Feed" />
+
+            <div class="hud-tl">
+              <span class="hud-tag cyan" id="visionBadge">VISION INITIALISIERUNG</span>
+              <span class="hud-tag muted" id="depthBadge">KORRIDOR --</span>
+            </div>
+            <div class="hud-tr">
+              <span class="hud-tag" id="targetBadge">LOCK: KEIN ZIEL</span>
+            </div>
+            <div class="hud-bl">
+              <div class="plan-card" id="missionBanner">
+                <div class="plan-head" id="planTitle">MISSION · STANDBY</div>
+                <div id="planSub">Bereit fuer Auftrag oder Multi-Kamera-Ueberwachung.</div>
+              </div>
+            </div>
+
+            <div class="radar-overlay">
+              <div class="radar-head">
+                <span id="mapBadge">3D-RADAR · 0 LM</span>
+                <span style="color:var(--cyan); cursor:pointer; pointer-events:auto;" onclick="setMainView('map3d')">3D-VIEW</span>
+              </div>
+              <canvas id="worldMapCanvas" width="166" height="148"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- View 2: Full Interactive Ultra-Light 3D JSON Map -->
+        <div class="stage-view" id="viewMap3d">
+          <div class="map3d-bar">
+            <div class="btn-group">
+              <button class="btn mono active" id="btn3dIso" onclick="setMap3dPreset('iso')">3D ISO</button>
+              <button class="btn mono" id="btn3dTop" onclick="setMap3dPreset('top')">TOP-DOWN</button>
+              <button class="btn mono" id="btn3dFull" onclick="toggleFullscreen3d()">VOLLBILD</button>
+              <div class="ctrl-divider"></div>
+              <button class="btn mono" onclick="document.getElementById('photoTo3dInput').click()">FOTO -&gt; 3D</button>
+              <button class="btn mono active" id="btn3dLiveSync" onclick="switchMap3dToLive()">LIVE-SYNC</button>
+              <button class="btn mono active" id="btn3dGeoMode" onclick="toggleMap3dGeoMode()">FASSADEN</button>
+              <button class="btn mono" id="btn3dAiRecon" onclick="runAi3dReconstruct()" style="border-color:rgba(63,213,232,0.55);color:var(--cyan);">KI-3D-REKONSTRUKTION</button>
+              <button class="btn mono active" id="btn3dCams" onclick="toggleMap3dLayer('cams')">KAMERAS</button>
+              <input type="file" id="photoTo3dInput" accept="image/*" style="display:none" onchange="uploadPhotoTo3d(this)" />
+            </div>
+            <div class="btn-group">
+              <button class="btn mono" onclick="window.open('/api/map3d_lite?download=1','_blank')">JSON EXPORT</button>
+              <button class="btn mono" onclick="document.getElementById('map3dFileInput').click()">JSON LADEN</button>
+              <button class="btn mono" id="btn3dRaw" onclick="toggleMap3dRaw()">ROHDATEN</button>
+              <input type="file" id="map3dFileInput" accept=".json,application/json" style="display:none" onchange="loadLocalMap3dFile(this)" />
+            </div>
+          </div>
+
+          <div class="map3d-canvas-wrap">
+            <canvas id="map3dCanvas"></canvas>
+            <div class="map3d-hud-top">
+              <div class="hud-tag cyan" id="map3dPayloadBadge">JSON: LAEDT...</div>
+              <div class="hud-tag" id="map3dPtzBadge">PTZ: WARTET...</div>
+            </div>
+            <div class="map3d-legend">
+              <span><i class="swatch" style="background:#3fd5e8"></i>&lt;1.5/m²</span>
+              <span><i class="swatch" style="background:#34d399"></i>1.5-2.5</span>
+              <span><i class="swatch" style="background:#fbbf24"></i>2.5-4.0</span>
+              <span><i class="swatch" style="background:#f87171"></i>&ge;4.0 KRITISCH</span>
+              <span style="color:var(--dim)">Ziehen: Drehen | Scroll: Zoom | Rechts: Pan | Klick: PTZ-Ziel</span>
+            </div>
+          </div>
+          <pre class="map3d-raw-drawer" id="map3dRawPre"></pre>
+        </div>
+      </div>
+
+      <!-- Single Calm Primary Control Bar -->
+      <div class="control-bar">
+        <div class="btn-group">
+          <button class="btn" onclick="hoverNow()">Hover</button>
+          <button class="btn" onclick="stopMission()">Mission Stopp</button>
+          <button class="btn danger" onclick="landNow()">Notlandung</button>
+          <div class="ctrl-divider"></div>
+          <div class="seg">
+            <button class="btn" id="btnSrcDrone" onclick="setVideoSource('drone')">Mavic</button>
+            <button class="btn active" id="btnSrcSim" onclick="setVideoSource('sim')">Sim</button>
+            <button class="btn" id="btnSrcVideo" onclick="setVideoSource('video')">Video</button>
+            <button class="btn" id="btnSrcWebcam" onclick="setVideoSource('webcam')">Webcam</button>
+          </div>
+          <div class="ctrl-divider"></div>
+          <span style="font-family:var(--mono); font-size:10px; color:var(--dim);">GIMBAL</span>
+          <div class="seg">
+            <button class="btn mono" onclick="setGimbal(-90)">-90°</button>
+            <button class="btn mono" onclick="setGimbal(-45)">-45°</button>
+            <button class="btn mono" onclick="setGimbal(0)">0°</button>
+          </div>
+        </div>
+
+        <div class="btn-group">
+          <button class="btn mono active" id="btnHeatmap" onclick="toggleHeatmapOverlay()">Heatmap: AN</button>
+          <button class="btn mono" id="btnShadowMode" onclick="toggleShadowMode()">Schatten: AUS</button>
+          <button class="btn mono" id="btnAdvDrawer" onclick="toggleAdvDrawer()">Steuerung &amp; Szenarien</button>
+        </div>
+      </div>
+
+      <!-- Collapsible Engineering & Scenario Drawer (hidden by default for clean UI) -->
+      <div class="adv-drawer" id="advDrawer">
+        <div>
+          <div class="adv-col-title">Mission &amp; Flug-Skills</div>
+          <div class="adv-grid">
+            <button class="btn" onclick="sendDirective('Folge Person #1 aktiv')">Person folgen</button>
+            <button class="btn" onclick="sendDirective('Scanne den Raum 360 Grad nach Hindernissen')">360-Scan</button>
+            <button class="btn" onclick="sendDirective('Mach ein Foto von der aktuellen Ansicht')">Foto</button>
+            <button class="btn" onclick="sendDirective('Kartiere die Umgebung automatisch')">Auto-Kartieren</button>
+            <button class="btn" onclick="runSahiScan()">SAHI-Scan</button>
+            <button class="btn" onclick="planUgvRoute()">UGV-Route A*</button>
+            <button class="btn" onclick="toggleDeskMode()" id="btnDesk">Modus: Frei</button>
+            <select class="adv-select" id="selProfile" onchange="setProfile(this.value)">
+              <option value="garden_safe">Profil: Garten-Safe</option>
+              <option value="outdoor_free" selected>Profil: Outdoor-Frei</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <div class="adv-col-title">Simulation &amp; Szenarien</div>
+          <div class="adv-grid">
+            <button class="btn" id="btnTraffic" onclick="toggleTraffic()">Verkehr: AUS</button>
+            <button class="btn" id="btnCrowd" onclick="toggleCrowd()">Festival-Sim: AUS</button>
+            <button class="btn" id="btnMarket" onclick="toggleMarket()">Weihnachtsmarkt: AUS</button>
+            <button class="btn" id="btnCarla" onclick="toggleCarla()">CARLA UE: AUS</button>
+            <button class="btn" onclick="resetSim()">Sim-Reset</button>
+            <button class="btn" onclick="resetVideo()">Video-Reset</button>
+            <button class="btn" onclick="clearWorldMap()">Map-Reset</button>
+          </div>
+        </div>
+        <div>
+          <div class="adv-col-title">Daten-Schnittstellen &amp; Modus</div>
+          <div class="adv-grid">
+            <button class="btn mono" onclick="window.open('/api/map3d_lite','_blank')">map3d_lite.json</button>
+            <button class="btn mono" onclick="window.open('/api/situation','_blank')">situation.json</button>
+            <button class="btn mono" onclick="window.open('/api/pointcloud.json','_blank')">pointcloud.json</button>
+            <button class="btn mono" onclick="window.open('/api/cameras','_blank')">cameras.json</button>
+            <button class="btn mono" onclick="window.open('/api/decisions/metrics','_blank')">audit_metrics.json</button>
+            <select class="adv-select" id="selDecisionMode" onchange="setDecisionMode(this.value)">
+              <option value="rules_only">Entscheidung: Regeln</option>
+              <option value="jev_hybrid">Entscheidung: Jev + Regeln</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Direct Command Input -->
+      <div class="cmd-bar">
+        <span class="cmd-prompt">&gt;</span>
+        <input id="cmdInput" type="text" placeholder="Direktbefehl an Flug- oder Lage-Agent eingeben..." />
+        <button class="btn primary" onclick="sendDirective()">Senden</button>
+      </div>
+    </section>
+
+    <!-- Right Operations Sidebar -->
+    <aside class="sidebar">
+      <div class="tabs">
+        <button class="tab active" id="tabLageBtn" onclick="switchSideTab('lage')">
+          LAGE <span class="tab-badge" id="badgePending">0</span>
+        </button>
+        <button class="tab" id="tabCamsBtn" onclick="switchSideTab('cams')">KAMERAS</button>
+        <button class="tab" id="tabLogBtn" onclick="switchSideTab('log')">PROTOKOLL</button>
+        <button class="tab" id="tabVaultBtn" onclick="switchSideTab('vault')">NOTIZEN</button>
+      </div>
+
+      <!-- Tab 1: Deduplicated Human-in-the-Loop Dispatch & Active Targets -->
+      <div class="pane active" id="paneLage">
+        <div class="sec-head">
+          <span>LEITSTELLEN-FREIGABE</span>
+          <span id="decisionStatusLabel">REGEL-ENGINE</span>
+        </div>
+        <div id="dispatchList" style="display:flex; flex-direction:column; gap:8px;">
+          <div class="empty-state">Keine offenen Einsatzvorschlaege.</div>
+        </div>
+
+        <div class="sec-head" style="margin-top:6px;">
+          <span>ERKANNTE OBJEKTE (TARGET LOCK)</span>
+          <span id="trackCountLabel">0</span>
+        </div>
+        <div class="track-list" id="trackPills">
+          <span style="font-family:var(--mono); font-size:11px; color:var(--dim);">Keine aktiven Tracks</span>
+        </div>
+
+        <div class="sec-head" style="margin-top:8px;">
+          <span>3-YOLO-STACK (DIRECTML)</span>
+          <span id="yoloStackCount">3/3 AKTIV</span>
+        </div>
+        <div id="yoloStackList" style="display:flex; flex-direction:column; gap:6px;">
+          <div class="empty-state">Lade Modell-Telemetrie...</div>
+        </div>
+
+        <div class="sec-head" style="margin-top:8px;">
+          <span>CROWD-PHYSIK &amp; DATENSCHUTZ</span>
+          <span id="crowdPhysState">STABIL</span>
+        </div>
+        <div class="card" id="crowdPhysCard" style="padding:8px 10px; gap:4px;">
+          <div class="card-meta" style="font-size:10px;">Warte auf Fluss- &amp; Druck-Telemetrie...</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Multi-Camera Hub & PTZ Status -->
+      <div class="pane" id="paneCams">
+        <div class="sec-head">
+          <span>MULTI-KAMERA HUB</span>
+          <span id="camCountLabel">0 AKTIV</span>
+        </div>
+        <div id="cameraList" style="display:flex; flex-direction:column; gap:8px;"></div>
+
+        <div class="sec-head" style="margin-top:6px;">
+          <span>PTZ-SCHEDULER</span>
+          <span id="ptzSideMode">AUTO</span>
+        </div>
+        <div class="card" id="ptzSideCard">
+          <div class="card-meta">Warte auf PTZ-Telemetrie...</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Clean Tactical Radio & L1/L2 Protocol -->
+      <div class="pane" id="paneLog">
+        <div class="sec-head">
+          <span>SYSTEM-PROTOKOLL</span>
+          <div class="log-filter">
+            <button class="btn mono active" id="btnLogAll" onclick="setLogFilter('all')" style="padding:2px 6px; font-size:10px;">ALLE</button>
+            <button class="btn mono" id="btnLogL2" onclick="setLogFilter('l2')" style="padding:2px 6px; font-size:10px;">L2</button>
+            <button class="btn mono" id="btnLogL1" onclick="setLogFilter('l1')" style="padding:2px 6px; font-size:10px;">L1</button>
+          </div>
+        </div>
+        <div id="logFeed" style="display:flex; flex-direction:column; gap:6px;">
+          <div class="log-row l2">
+            <div class="log-meta"><span>SYSTEM</span><span>BEREIT</span></div>
+            Augustus Aerial Command Console initialisiert. Lokale Verarbeitung aktiv.
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Obsidian Vault Notes -->
+      <div class="pane" id="paneVault">
+        <div class="sec-head"><span>OBSIDIAN EINSATZ-NOTIZEN</span></div>
+        <div class="note-list" id="noteList"></div>
+        <div class="note-view" id="noteBody">Notiz auswaehlen...</div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    let mainView = "live";
+    let sideTab = "lage";
+    let logFilter = "all";
+    let deskMode = false;
+    let videoSource = "sim";
+    let currentNote = "Tagebuch.md";
+    let latestMapData = null;
+    let latestSitData = null;
+    let trafficOn = false, crowdOn = false, marketOn = false, carlaOn = false;
+
+    const cmdInput = document.getElementById("cmdInput");
+    cmdInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); sendDirective(); }
+    });
+
+    function setMainView(view) {
+      mainView = view;
+      document.getElementById("viewLive").classList.toggle("active", view === "live");
+      document.getElementById("viewMap3d").classList.toggle("active", view === "map3d");
+      document.getElementById("btnViewLive").classList.toggle("active", view === "live");
+      document.getElementById("btnViewMap3d").classList.toggle("active", view === "map3d");
+      if (view !== "map3d") {
+        document.getElementById("workspaceRoot").classList.remove("fullscreen-3d");
+        document.getElementById("btn3dFull")?.classList.remove("active");
+      } else {
+        onMap3dActivated();
+      }
+    }
+
+    function toggleFullscreen3d() {
+      const ws = document.getElementById("workspaceRoot");
+      const isFs = ws.classList.toggle("fullscreen-3d");
+      const btn = document.getElementById("btn3dFull");
+      if (btn) {
+        btn.classList.toggle("active", isFs);
+        btn.textContent = isFs ? "SEITENLEISTE" : "VOLLBILD";
+      }
+      setTimeout(() => { resizeMap3dCanvas(); renderMap3d(); }, 40);
+    }
+
+    function switchSideTab(which) {
+      sideTab = which;
+      ["lage", "cams", "log", "vault"].forEach((t) => {
+        const cap = t[0].toUpperCase() + t.slice(1);
+        document.getElementById("tab" + cap + "Btn")?.classList.toggle("active", t === which);
+        document.getElementById("pane" + cap)?.classList.toggle("active", t === which);
+      });
+      if (which === "cams") pollCameras();
+    }
+
+    async function toggleHeatmapOverlay() {
+      try {
+        await fetch("/api/vision/heatmap", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        pollState();
+      } catch (_) {}
+    }
+
+    async function toggleShadowMode() {
+      try {
+        await fetch("/api/privacy/shadow", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        pollState();
+      } catch (_) {}
+    }
+
+    function toggleAdvDrawer() {
+      const d = document.getElementById("advDrawer");
+      const open = d.classList.toggle("open");
+      document.getElementById("btnAdvDrawer").classList.toggle("active", open);
+      if (mainView === "map3d") setTimeout(() => { resizeMap3dCanvas(); renderMap3d(); }, 40);
+    }
+
+    function setLogFilter(f) {
+      logFilter = f;
+      ["all", "l2", "l1"].forEach((k) => {
+        const id = "btnLog" + k[0].toUpperCase() + k.slice(1);
+        document.getElementById(id)?.classList.toggle("active", k === f);
+      });
+      document.querySelectorAll("#logFeed .log-row").forEach((el) => {
+        el.style.display = (f === "all" || el.classList.contains(f)) ? "block" : "none";
+      });
+    }
+
+    function addLogEntry(cls, tagLeft, tagRight, text) {
+      const feed = document.getElementById("logFeed");
+      if (!feed) return;
+      const row = document.createElement("div");
+      row.className = `log-row ${cls}`;
+      if (logFilter !== "all" && !row.classList.contains(logFilter)) row.style.display = "none";
+      const meta = document.createElement("div");
+      meta.className = "log-meta";
+      meta.innerHTML = `<span>${tagLeft}</span><span>${tagRight}</span>`;
+      const body = document.createElement("div");
+      body.textContent = text;
+      row.appendChild(meta);
+      row.appendChild(body);
+      feed.prepend(row);
+      while (feed.children.length > 60) feed.removeChild(feed.lastChild);
+    }
+
+    // ---- Commands & Controls ----
+    async function sendDirective(overrideText = null) {
+      const text = (overrideText ?? cmdInput.value).trim();
+      if (!text) return;
+      if (!overrideText) cmdInput.value = "";
+      addLogEntry("pilot", "AUFTRAG", new Date().toLocaleTimeString(), text);
+      document.getElementById("pillSup").textContent = "PLANT...";
+      await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text }),
+      });
+    }
+
+    async function setVideoSource(src) {
+      videoSource = src;
+      ["drone", "sim", "video", "webcam"].forEach((s) => {
+        const cap = s[0].toUpperCase() + s.slice(1);
+        document.getElementById("btnSrc" + cap)?.classList.toggle("active", s === src);
+      });
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_source_mode: src }),
+      });
+    }
+
+    async function setGimbal(deg) {
+      await fetch("/api/drone/gimbal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pitch_deg: deg }),
+      });
+    }
+
+    async function hoverNow() { await fetch("/api/drone/hover", { method: "POST" }); }
+    async function stopMission() { await fetch("/api/mission/stop", { method: "POST" }); }
+    async function landNow() { await fetch("/api/drone/land", { method: "POST" }); }
+    async function resetSim() { await fetch("/api/sim/reset", { method: "POST" }); }
+    async function resetVideo() { await fetch("/api/drone/video_reset", { method: "POST" }); }
+    async function clearWorldMap() { await fetch("/api/world_map/clear", { method: "POST" }); }
+
+    async function toggleDeskMode() {
+      deskMode = !deskMode;
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ desk_mode: deskMode }),
+      });
+      pollState();
+    }
+
+    async function setProfile(val) {
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flight_profile: val }),
+      });
+    }
+
+    async function setDecisionMode(val) {
+      await fetch("/api/decisions/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: val }),
+      });
+      pollState();
+    }
+
+    async function runSahiScan() {
+      const r = await fetch("/api/vision/sahi", { method: "POST" });
+      const d = await r.json();
+      addLogEntry("l1", "SAHI-SCAN", `${d.latency_ms || 0}ms`, `${d.count || 0} Objekte erkannt`);
+    }
+
+    async function planUgvRoute() {
+      const r = await fetch("/api/world/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const d = await r.json();
+      addLogEntry("l2", "UGV A*", "", d.ok ? `Route berechnet (${(d.path || []).length} Wegpunkte)` : (d.error || "Kein Pfad"));
+    }
+
+    async function toggleTraffic() {
+      trafficOn = !trafficOn;
+      await fetch(trafficOn ? "/api/sim/traffic/start" : "/api/sim/traffic/stop", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+      });
+      document.getElementById("btnTraffic").textContent = `Verkehr: ${trafficOn ? "AN" : "AUS"}`;
+      document.getElementById("btnTraffic").classList.toggle("active", trafficOn);
+    }
+
+    async function toggleCrowd() {
+      crowdOn = !crowdOn;
+      await fetch(crowdOn ? "/api/sim/crowd/start" : "/api/sim/crowd/stop", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenario: "festival_stage" }),
+      });
+      document.getElementById("btnCrowd").textContent = `Festival-Sim: ${crowdOn ? "AN" : "AUS"}`;
+      document.getElementById("btnCrowd").classList.toggle("active", crowdOn);
+    }
+
+    async function toggleMarket() {
+      marketOn = !marketOn;
+      await fetch(marketOn ? "/api/sim/crowd/start" : "/api/sim/crowd/stop", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenario: "weihnachtsmarkt_zufahrt" }),
+      });
+      document.getElementById("btnMarket").textContent = `Weihnachtsmarkt: ${marketOn ? "AN" : "AUS"}`;
+      document.getElementById("btnMarket").classList.toggle("active", marketOn);
+    }
+
+    async function toggleCarla() {
+      carlaOn = !carlaOn;
+      await fetch(carlaOn ? "/api/sim/carla/start" : "/api/sim/carla/stop", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenario: "plaza_crowd_surge" }),
+      });
+      document.getElementById("btnCarla").textContent = `CARLA UE: ${carlaOn ? "AN" : "AUS"}`;
+      document.getElementById("btnCarla").classList.toggle("active", carlaOn);
+    }
+
+    async function trackTarget(tid) {
+      await fetch("/api/drone/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: tid }),
+      });
+      pollState();
+    }
+
+    async function resolveProposal(decId, action) {
+      const url = action === "confirm" ? `/api/decisions/${decId}/confirm` : `/api/decisions/${decId}/reject`;
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: "" }),
+      });
+      pollState();
+    }
+
+    // ---- State Polling & Rendering ----
+    async function pollState() {
+      try {
+        const res = await fetch("/api/state");
+        if (!res.ok) return;
+        const s = await res.json();
+
+        const d = s.drone || {};
+        const bb = s.blackboard || {};
+        const connected = !!d.connected || !!d.airsim_connected;
+        const dot = document.getElementById("droneDot");
+        dot.className = "status-dot " + (connected ? "ok" : "");
+
+        document.getElementById("pillMode").textContent = (d.flight_mode || bb.video_source_mode || "STANDBY").toUpperCase();
+        document.getElementById("pillAlt").textContent = `${Number(d.rel_alt_m ?? 0).toFixed(1)}m`;
+        document.getElementById("pillHdg").textContent = `${Math.round(d.heading_deg || 0)}°`;
+        document.getElementById("pillGimbal").textContent = `${Math.round(d.gimbal_pitch_deg || 0)}°`;
+        document.getElementById("pillFront").textContent = d.front_dist_m != null ? `${Number(d.front_dist_m).toFixed(1)}m` : "--";
+        document.getElementById("pillUltra").textContent = d.downward_ultrasonic_m != null ? `${Number(d.downward_ultrasonic_m).toFixed(1)}m` : ">8m";
+
+        deskMode = !!bb.desk_mode;
+        const bDesk = document.getElementById("btnDesk");
+        if (bDesk) bDesk.textContent = deskMode ? "Modus: Tisch-Safe" : "Modus: Frei";
+
+        const src = bb.video_source_mode || "sim";
+        ["drone", "sim", "webcam"].forEach((k) => {
+          const cap = k[0].toUpperCase() + k.slice(1);
+          document.getElementById("btnSrc" + cap)?.classList.toggle("active", k === src);
+        });
+
+        document.getElementById("visionBadge").textContent =
+          `${bb.vision_status || "YOLO"} · ${src.toUpperCase()}`;
+        const minFront = d.depth_ai_zones?.min_front_m;
+        document.getElementById("depthBadge").textContent = minFront != null ? `FREIRAUM ${Number(minFront).toFixed(1)}m` : "FREIRAUM --";
+        document.getElementById("targetBadge").textContent =
+          bb.active_track_id != null ? `LOCK: #${bb.active_track_id}` : "LOCK: KEIN ZIEL";
+
+        const mc = bb.mission_contract || {};
+        document.getElementById("planTitle").textContent =
+          `MISSION · ${(bb.harness_state || mc.status || "IDLE").toUpperCase()}`;
+        document.getElementById("planSub").textContent =
+          mc.user_goal || (bb.active_skill ? `Aktiver Skill: ${bb.active_skill}` : "Live-Ueberwachung aktiv.");
+
+        // Active Tracks from blackboard.yolo_objects
+        const tracks = bb.yolo_objects || [];
+        document.getElementById("trackCountLabel").textContent = String(tracks.length);
+        const tp = document.getElementById("trackPills");
+        if (tracks.length === 0) {
+          tp.innerHTML = `<span style="font-family:var(--mono); font-size:11px; color:var(--dim);">Keine aktiven Tracks</span>`;
+        } else {
+          tp.innerHTML = tracks.slice(0, 14).map((tr) => {
+            const active = bb.active_track_id === tr.id ? "active" : "";
+            const lbl = tr.label || tr.cls || "obj";
+            const dist = tr.d_front_m != null ? ` ${Number(tr.d_front_m).toFixed(1)}m` : "";
+            return `<button class="btn mono ${active}" onclick="trackTarget(${tr.id})">#${tr.id} ${lbl}${dist}</button>`;
+          }).join("");
+        }
+
+        // 3-YOLO-Stack Status (M1 Crowd, M2 Head-PointCloud, M3 PTZ-Pose)
+        const ym = s.yolo_models || {};
+        const yList = document.getElementById("yoloStackList");
+        const yCnt = document.getElementById("yoloStackCount");
+        if (yList && ym.m1) {
+          const items = [
+            { key: "M1", obj: ym.m1, unit: "Obj" },
+            { key: "M2", obj: ym.m2, unit: "Koepfe" },
+            { key: "M3", obj: ym.m3, unit: "Skelette" },
+          ];
+          const actN = items.filter((x) => x.obj && x.obj.active).length;
+          if (yCnt) yCnt.textContent = `${actN}/3 AKTIV`;
+          yList.innerHTML = items.map(({ key, obj, unit }) => {
+            const on = obj && obj.active;
+            const stCol = on ? "var(--cyan)" : "var(--dim)";
+            const stTxt = on ? "AKTIV" : "AUS";
+            const extra = (key === "M3" && obj && obj.ms) ? ` · ${obj.ms}ms` : "";
+            return `
+              <div class="card" style="padding:8px 10px; gap:3px;">
+                <div class="card-top">
+                  <span class="card-title" style="font-size:11px;">${obj.name || key}</span>
+                  <span class="hud-tag" style="padding:1px 6px; font-size:9px; color:${stCol}; border-color:${stCol};">${stTxt}</span>
+                </div>
+                <div class="card-meta" style="font-size:10px;">
+                  ${obj.count ?? 0} ${unit}${extra} · ${obj.version || ""}
+                </div>
+              </div>`;
+          }).join("");
+        }
+
+        // Prio 2: Crowd-Physik & Datenschutz-Schattenbetrieb
+        const ph = s.crowd_physics || {};
+        const pr = s.privacy || {};
+        const hmOn = Boolean(s.heatmap_enabled);
+        const btnHm = document.getElementById("btnHeatmap");
+        if (btnHm) {
+          btnHm.textContent = hmOn ? "Heatmap: AN" : "Heatmap: AUS";
+          btnHm.classList.toggle("active", hmOn);
+        }
+        const btnSh = document.getElementById("btnShadowMode");
+        if (btnSh) {
+          const shOn = Boolean(pr.shadow_mode);
+          btnSh.textContent = shOn ? "Schatten: AN" : "Schatten: AUS";
+          btnSh.classList.toggle("active", shOn);
+        }
+        const phSt = document.getElementById("crowdPhysState");
+        if (phSt) phSt.textContent = ph.crowd_state || "STABIL";
+        const phCard = document.getElementById("crowdPhysCard");
+        if (phCard) {
+          const shTxt = pr.shadow_mode
+            ? `SCHATTENBETRIEB AKTIV · 0 Bilder auf Disk · ${pr.samples_logged || 0} anonyme Logs`
+            : "Lokal (Edge) · Keine Cloud · Keine Gesichtserkennung";
+          phCard.innerHTML = `
+            <div class="card-meta" style="font-size:10px; color:var(--text);">
+              Helbing-Druck: <b>${Number(ph.helbing_pressure || 0).toFixed(2)}</b> · Divergenz: <b>${Number(ph.panic_divergence || 0).toFixed(1)}</b>
+            </div>
+            <div class="card-meta" style="font-size:10px;">
+              Gegenstrom: ${Math.round((ph.counter_flow_ratio || 0) * 100)}% · Stop&amp;Go: ${Number(ph.stop_and_go_index || 0).toFixed(2)} · Fluss: ${Number(ph.mean_flow_px_s || 0).toFixed(1)} px/s
+            </div>
+            <div class="card-meta" style="font-size:10px; color:${pr.shadow_mode ? "var(--cyan)" : "var(--dim)"};">
+              ${shTxt}
+            </div>`;
+        }
+
+        // Deduplicated Dispatch Proposals (in dedicated LAGE tab, never flooding video!)
+        const dec = s.decisions || {};
+        const pending = dec.pending_proposals || [];
+        const badge = document.getElementById("badgePending");
+        if (pending.length > 0) {
+          badge.style.display = "inline-block";
+          badge.textContent = String(pending.length);
+        } else {
+          badge.style.display = "none";
+        }
+        document.getElementById("decisionStatusLabel").textContent =
+          dec.mode === "jev_hybrid" ? (dec.jev_offline ? "JEV OFFLINE · REGELN" : "JEV + REGELN") : "REGEL-ENGINE";
+        const selDec = document.getElementById("selDecisionMode");
+        if (selDec && dec.mode) selDec.value = dec.mode;
+
+        const dList = document.getElementById("dispatchList");
+        if (pending.length === 0) {
+          dList.innerHTML = `<div class="empty-state">Keine offenen Einsatzvorschlaege.</div>`;
+        } else {
+          dList.innerHTML = pending.slice(0, 4).map((p) => {
+            const riskVal = Number(p.risk_level ?? p.risk_score ?? 0);
+            const sevCls = riskVal >= 4.0 ? "alert-high" : "alert-med";
+            const seenTxt = (p.seen_count || 1) > 1 ? ` · ${p.seen_count}x aktualisiert` : "";
+            const gTxt = p.rescue_corridor_width_m != null ? ` · Gasse ${Number(p.rescue_corridor_width_m).toFixed(2)}m` : "";
+            const s2 = p.system2_assessment
+              ? `<div class="card-note">${String(p.system2_assessment).slice(0, 220)}</div>`
+              : "";
+            return `
+              <div class="card ${sevCls}">
+                <div class="card-top">
+                  <span class="card-title">${p.lage || "Ereignis"}</span>
+                  <span class="hud-tag" style="padding:2px 6px; font-size:10px;">RISK ${riskVal.toFixed(1)}/5</span>
+                </div>
+                <div class="card-meta">
+                  Einheit: ${p.einheit || "--"} · Score ${Number(p.score || 0).toFixed(2)}${gTxt}${seenTxt}
+                </div>
+                ${s2}
+                <div class="card-actions">
+                  <button class="btn approve" onclick="resolveProposal('${p.decision_id}','confirm')">Freigeben</button>
+                  <button class="btn danger" onclick="resolveProposal('${p.decision_id}','reject')">Verwerfen</button>
+                </div>
+              </div>`;
+          }).join("");
+        }
+      } catch (_) {}
+    }
+
+    async function pollCameras() {
+      try {
+        const res = await fetch("/api/cameras");
+        if (!res.ok) return;
+        const data = await res.json();
+        const cams = data.cameras || [];
+        document.getElementById("camCountLabel").textContent = `${cams.length} AKTIV`;
+        const el = document.getElementById("cameraList");
+        el.innerHTML = cams.map((c) => `
+          <div class="card">
+            <div class="card-top">
+              <span class="card-title">${c.name}</span>
+              <span class="hud-tag cyan" style="padding:2px 6px; font-size:9.5px;">${c.kind.toUpperCase()}</span>
+            </div>
+            <div class="card-meta">
+              ID: ${c.cam_id} · ENU [${c.pose_enu_m.join(", ")}]m<br/>
+              Yaw ${c.yaw_deg}° · Pitch ${c.pitch_deg}° · FOV ${c.fov_h_deg}° · Zoom ${c.zoom_x}x<br/>
+              4K Kopfreichweite: ~${c.head_range_4k_m}m
+            </div>
+          </div>`).join("");
+      } catch (_) {}
+    }
+
+    // ---- Compact Mini-Radar (Live Feed Corner) ----
+    async function pollMiniRadar() {
+      try {
+        const [mRes, sRes] = await Promise.all([fetch("/api/world_map.json"), fetch("/api/situation")]);
+        if (mRes.ok) latestMapData = await mRes.json();
+        if (sRes.ok) latestSitData = await sRes.json();
+        drawMiniRadar();
+      } catch (_) {}
+    }
+
+    function drawMiniRadar() {
+      const c = document.getElementById("worldMapCanvas");
+      if (!c) return;
+      const ctx = c.getContext("2d");
+      const w = c.width, h = c.height, cx = w / 2, cy = h / 2;
+      ctx.fillStyle = "#080c12";
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = "rgba(63, 213, 232, 0.14)";
+      ctx.lineWidth = 1;
+      [22, 44, 66].forEach((r) => {
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      });
+
+      const lms = latestMapData?.landmarks || [];
+      document.getElementById("mapBadge").textContent = `3D-RADAR · ${lms.length} LM`;
+      const dr = latestMapData?.drone_enu || [0, 0, 0];
+      const scale = 1.6;
+
+      for (const lm of lms) {
+        const x = cx + ((lm.e_m || 0) - dr[0]) * scale;
+        const y = cy - ((lm.n_m || 0) - dr[1]) * scale;
+        if (x < 2 || x > w - 2 || y < 2 || y > h - 2) continue;
+        ctx.fillStyle = lm.cls === "person" ? "#3fd5e8" : "#64748b";
+        ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      }
+      for (const p of (latestSitData?.person_points || [])) {
+        const enu = p.enu_m || [0, 0];
+        const x = cx + (enu[0] - dr[0]) * scale;
+        const y = cy - (enu[1] - dr[1]) * scale;
+        ctx.fillStyle = "#3fd5e8";
+        ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // ---- Obsidian Notes ----
+    async function loadNotes() {
+      try {
+        const res = await fetch("/api/notes");
+        if (!res.ok) return;
+        const notes = await res.json();
+        const list = document.getElementById("noteList");
+        list.innerHTML = notes.map((n) =>
+          `<button class="btn mono ${n === currentNote ? "active" : ""}" onclick="openNote('${n}')">${n}</button>`
+        ).join("");
+      } catch (_) {}
+    }
+
+    async function openNote(path) {
+      currentNote = path;
+      try {
+        const res = await fetch(`/api/note?path=${encodeURIComponent(path)}`);
+        if (!res.ok) return;
+        const d = await res.json();
+        document.getElementById("noteBody").textContent = d.content || "";
+        loadNotes();
+      } catch (_) {}
+    }
+
+    // =========================================================================
+    // Prio 1: Ultraleichte Interaktive 3D-JSON-Karte (Zero-CDN HTML5 3D Engine)
+    // =========================================================================
+    const map3dState = {
+      staticRev: null,
+      staticLayer: { b: [], z: [] },
+      dynamic: { c: [], p: [], k: [] },
+      cellSize: 2.0,
+      ptz: null,
+      stats: {},
+      demoOn: true,
+      ptzAuto: true,
+      showCams: true,
+      showRaw: false,
+      lastRawObj: null,
+      yaw: -0.58,
+      pitch: 0.72,
+      zoom: 9.2,
+      panE: 0.0,
+      panN: 2.0,
+      dragging: false,
+      rightDrag: false,
+      dragMoved: false,
+      lastX: 0,
+      lastY: 0,
+      pollTimer: null,
+    };
+
+    function onMap3dActivated() {
+      resizeMap3dCanvas();
+      pollMap3dLite();
+      if (!map3dState.pollTimer) {
+        map3dState.pollTimer = setInterval(() => {
+          if (mainView === "map3d") pollMap3dLite();
+        }, 900);
+      }
+      renderMap3d();
+    }
+
+    function resizeMap3dCanvas() {
+      const c = document.getElementById("map3dCanvas");
+      if (!c || !c.parentElement) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(240, c.parentElement.clientWidth);
+      const h = Math.max(260, c.parentElement.clientHeight);
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+        c.width = Math.round(w * dpr);
+        c.height = Math.round(h * dpr);
+      }
+    }
+
+    window.addEventListener("resize", () => {
+      if (mainView === "map3d") { resizeMap3dCanvas(); renderMap3d(); }
+    });
+
+    function setMap3dPreset(preset) {
+      if (preset === "top") {
+        map3dState.yaw = 0.0; map3dState.pitch = 1.54; map3dState.zoom = 8.8;
+      } else {
+        map3dState.yaw = -0.58; map3dState.pitch = 0.72; map3dState.zoom = 9.2;
+      }
+      map3dState.panE = 0.0; map3dState.panN = 2.0;
+      document.getElementById("btn3dIso")?.classList.toggle("active", preset !== "top");
+      document.getElementById("btn3dTop")?.classList.toggle("active", preset === "top");
+      renderMap3d();
+    }
+
+    async function toggleMap3dDemo() {
+      map3dState.demoOn = !map3dState.demoOn;
+      document.getElementById("btn3dDemo")?.classList.toggle("active", map3dState.demoOn);
+      await fetch("/api/map3d_lite/demo", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: map3dState.demoOn }),
+      });
+      map3dState.staticRev = null;
+      pollMap3dLite();
+    }
+
+    async function toggleMap3dPtzAuto() {
+      map3dState.ptzAuto = !map3dState.ptzAuto;
+      document.getElementById("btn3dPtzAuto")?.classList.toggle("active", map3dState.ptzAuto);
+      await fetch("/api/ptz/auto", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: map3dState.ptzAuto }),
+      });
+      pollMap3dLite();
+    }
+
+    function toggleMap3dLayer(which) {
+      if (which === "cams") {
+        map3dState.showCams = !map3dState.showCams;
+        document.getElementById("btn3dCams")?.classList.toggle("active", map3dState.showCams);
+        renderMap3d();
+      }
+    }
+
+    function toggleMap3dRaw() {
+      map3dState.showRaw = !map3dState.showRaw;
+      const pre = document.getElementById("map3dRawPre");
+      document.getElementById("btn3dRaw")?.classList.toggle("active", map3dState.showRaw);
+      if (pre) {
+        pre.style.display = map3dState.showRaw ? "block" : "none";
+        if (map3dState.showRaw && map3dState.lastRawObj) {
+          pre.textContent = JSON.stringify(map3dState.lastRawObj, null, 2);
+        }
+      }
+      setTimeout(() => { resizeMap3dCanvas(); renderMap3d(); }, 30);
+    }
+
+    async function loadLocalMap3dFile(inputEl) {
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      try {
+        const obj = JSON.parse(await file.text());
+        const res = await fetch("/api/map3d_lite/load", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(obj),
+        });
+        const out = await res.json();
+        if (out.ok) {
+          map3dState.demoOn = false;
+          document.getElementById("btn3dDemo")?.classList.remove("active");
+          map3dState.staticRev = null;
+          await pollMap3dLite();
+        }
+      } catch (err) {
+        addLogEntry("l2", "3D-JSON FEHLER", "", String(err));
+      } finally {
+        inputEl.value = "";
+      }
+    }
+
+    async function uploadPhotoTo3d(inputEl) {
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      const badge = document.getElementById("map3dPayloadBadge");
+      if (badge) badge.textContent = `REKONSTRUIERE 3D AUS ${file.name}...`;
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/map3d_lite/from_photo", { method: "POST", body: fd });
+        const out = await res.json();
+        if (out.ok) {
+          document.getElementById("btn3dLiveSync")?.classList.remove("active");
+          map3dState.staticRev = null;
+          map3dState.panE = 0.0;
+          map3dState.panN = 22.0;
+          map3dState.zoom = 7.5;
+          await pollMap3dLite();
+        }
+      } catch (err) {
+        addLogEntry("l2", "FOTO->3D FEHLER", "", String(err));
+      } finally {
+        inputEl.value = "";
+      }
+    }
+
+    async function switchMap3dToLive() {
+      await fetch("/api/map3d_lite/live", { method: "POST" });
+      document.getElementById("btn3dLiveSync")?.classList.add("active");
+      map3dState.staticRev = null;
+      await pollMap3dLite();
+    }
+
+    async function pollMap3dLite() {
+      try {
+        const qs = map3dState.staticRev !== null ? `?since_rev=${map3dState.staticRev}` : "";
+        const t0 = performance.now();
+        const res = await fetch("/api/map3d_lite" + qs);
+        if (!res.ok) return;
+        const wireBytes = parseInt(res.headers.get("X-Map3D-Wire-Bytes") || "0", 10);
+        const rawBytes = parseInt(res.headers.get("X-Map3D-Raw-Bytes") || "0", 10);
+        const data = await res.json();
+        const dtMs = Math.max(1, Math.round(performance.now() - t0));
+
+        const prevRev = map3dState.staticRev;
+        if (data.S) {
+          map3dState.staticLayer = data.S;
+          map3dState.staticRev = data.rev;
+          // Auto-Zentrierung beim ersten Laden auf echte beobachtete Bloecke/Zellen
+          if (prevRev === null && (data.S.b?.length || data.S.g?.length)) {
+            const pts = [];
+            (data.S.b || []).forEach((b) => pts.push([b[2], b[3]]));
+            const cs = data.cs || 2.0;
+            (data.S.g || []).forEach((g) => pts.push([(g[0] + 0.5) * cs, (g[1] + 0.5) * cs]));
+            if (pts.length > 0) {
+              map3dState.panE = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+              map3dState.panN = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+            }
+          }
+        }
+        map3dState.dynamic = data.D || { c: [], p: [], k: [] };
+        map3dState.cellSize = data.cs || 2.0;
+        map3dState.ptz = data.ptz || null;
+        map3dState.stats = data.stats || {};
+        map3dState.demoOn = !!data.demo;
+        map3dState.geoMode = data.geo_mode || "oriented";
+        map3dState.aiRecon = data.ai_recon || null;
+        map3dState.lastRawObj = data;
+
+        const btnGeo = document.getElementById("btn3dGeoMode");
+        if (btnGeo) {
+          btnGeo.textContent = map3dState.geoMode === "voxel" ? "VOXEL" : "FASSADEN";
+          btnGeo.classList.toggle("active", map3dState.geoMode !== "voxel");
+        }
+        const btnAi = document.getElementById("btn3dAiRecon");
+        if (btnAi && !map3dState.aiBusy) {
+          btnAi.classList.toggle("active", map3dState.geoMode === "ai");
+          btnAi.textContent = map3dState.geoMode === "ai" ? "KI-3D AKTIV (NEU)" : "KI-3D-REKONSTRUKTION";
+        }
+
+        const isDelta = !data.S;
+        const kb = ((wireBytes || rawBytes || 0) / 1024).toFixed(1);
+        const srcTag = String(data.src || "live").toUpperCase();
+        const geoTag = map3dState.geoMode === "ai" ? "DEEPSEEK-3D" : (map3dState.geoMode === "voxel" ? "VOXEL" : "RANSAC-FASSADEN");
+        const badge = document.getElementById("map3dPayloadBadge");
+        if (badge) {
+          badge.textContent =
+            `${kb} KB (${isDelta ? "DELTA" : "FULL"}, ${dtMs}ms) · ${map3dState.stats.blocks || 0} STRUKT · ${map3dState.stats.cells || 0} CROWD · ${geoTag} · ${srcTag}`;
+        }
+        const tk = map3dState.ptz?.current_task;
+        if (tk) {
+          const mLabel = tk.mode === "manual" ? "MANUELL" : "AUTO";
+          const txt = `PTZ [${mLabel}] (${tk.target_enu[0]}m, ${tk.target_enu[1]}m) · ${tk.zoom_x}x · PRIO ${tk.priority}`;
+          const ptzBadge = document.getElementById("map3dPtzBadge");
+          if (ptzBadge) ptzBadge.textContent = txt;
+          const sideMode = document.getElementById("ptzSideMode");
+          if (sideMode) sideMode.textContent = mLabel;
+          const sideCard = document.getElementById("ptzSideCard");
+          if (sideCard) {
+            sideCard.innerHTML = `<div class="card-title">${tk.cam_id} · ${tk.zoom_x}x Zoom</div>
+              <div class="card-meta">Ziel ENU: [${tk.target_enu.join(", ")}]m<br/>Yaw ${tk.yaw_deg}° · Pitch ${tk.pitch_deg}° · Prio ${tk.priority}<br/>Grund: ${tk.reason || "--"}</div>`;
+          }
+        }
+        if (map3dState.showRaw) {
+          const pre = document.getElementById("map3dRawPre");
+          if (pre) pre.textContent = JSON.stringify(data, null, 2);
+        }
+        renderMap3d();
+      } catch (_) {}
+    }
+
+    function project3d(e, n, z, cx, cy, scale) {
+      const rx = e - map3dState.panE, ry = n - map3dState.panN;
+      const cosY = Math.cos(map3dState.yaw), sinY = Math.sin(map3dState.yaw);
+      const x1 = rx * cosY - ry * sinY, y1 = rx * sinY + ry * cosY;
+      const cosP = Math.cos(map3dState.pitch), sinP = Math.sin(map3dState.pitch);
+      return { x: cx + x1 * scale, y: cy - (y1 * sinP + z * cosP) * scale, d: -y1 * cosP + z * sinP };
+    }
+
+    function screenToGroundENU(sx, sy, cx, cy, scale) {
+      const sinP = Math.max(0.18, Math.sin(map3dState.pitch));
+      const x1 = (sx - cx) / scale, y1 = -(sy - cy) / (scale * sinP);
+      const cosY = Math.cos(map3dState.yaw), sinY = Math.sin(map3dState.yaw);
+      return [x1 * cosY + y1 * sinY + map3dState.panE, -x1 * sinY + y1 * cosY + map3dState.panN];
+    }
+
+    function densityColor(dens, alpha = 0.85) {
+      if (dens >= 4.0) return `rgba(248, 113, 113, ${alpha})`;
+      if (dens >= 2.5) return `rgba(251, 191, 36, ${alpha})`;
+      if (dens >= 1.5) return `rgba(52, 211, 153, ${alpha})`;
+      return `rgba(63, 213, 232, ${alpha})`;
+    }
+
+    async function toggleMap3dGeoMode() {
+      const nextOriented = (map3dState.geoMode === "voxel") || (map3dState.geoMode === "ai");
+      if (map3dState.geoMode === "ai") {
+        await fetch("/api/map3d_lite/reconstruct_reset", { method: "POST" });
+      } else {
+        await fetch("/api/map3d_lite/geo_mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ oriented: nextOriented }),
+        });
+      }
+      map3dState.staticRev = null;
+      pollMap3dLite();
+    }
+
+    async function runAi3dReconstruct() {
+      if (map3dState.aiBusy) return;
+      map3dState.aiBusy = true;
+      const btn = document.getElementById("btn3dAiRecon");
+      const badge = document.getElementById("map3dPayloadBadge");
+      if (btn) btn.textContent = "DEEPSEEK REKONSTRUIERT...";
+      if (badge) badge.textContent = "DEEPSEEK-3D ANALYSIERT GEMESSENE FASSADEN...";
+      try {
+        const res = await fetch("/api/map3d_lite/reconstruct_ai", { method: "POST" });
+        const data = await res.json();
+        if (data.ok) {
+          map3dState.staticRev = null;
+          await pollMap3dLite();
+          const ptzBadge = document.getElementById("map3dPtzBadge");
+          if (ptzBadge && data.summary) {
+            ptzBadge.textContent = `DEEPSEEK-3D (${data.blocks_count} OBJ, ${Math.round(data.elapsed_ms || 0)}ms): ${data.summary}`;
+          }
+        } else if (badge) {
+          badge.textContent = `KI-3D FEHLER: ${data.error || "Unbekannt"}`;
+        }
+      } catch (err) {
+        if (badge) badge.textContent = `KI-3D FEHLER: ${err}`;
+      } finally {
+        map3dState.aiBusy = false;
+        if (btn) btn.textContent = map3dState.geoMode === "ai" ? "KI-3D AKTIV (NEU)" : "KI-3D-REKONSTRUKTION";
+      }
+    }
+
+    function drawBox3d(ctx, e, n, z0, w, l, h, colTop, colSide, strokeCol, cx, cy, scale, yawDeg = 0, colSideAlt = null) {
+      const hw = w / 2, hl = l / 2;
+      const rad = (yawDeg || 0) * Math.PI / 180;
+      const cosR = Math.cos(rad), sinR = Math.sin(rad);
+      const rot = (lx, ly) => [e + lx * cosR - ly * sinR, n + lx * sinR + ly * cosR];
+      const [e0, n0] = rot(-hw, -hl);
+      const [e1, n1] = rot(hw, -hl);
+      const [e2, n2] = rot(hw, hl);
+      const [e3, n3] = rot(-hw, hl);
+
+      const b0 = project3d(e0, n0, z0, cx, cy, scale);
+      const b1 = project3d(e1, n1, z0, cx, cy, scale);
+      const b2 = project3d(e2, n2, z0, cx, cy, scale);
+      const b3 = project3d(e3, n3, z0, cx, cy, scale);
+      const t0 = project3d(e0, n0, z0 + h, cx, cy, scale);
+      const t1 = project3d(e1, n1, z0 + h, cx, cy, scale);
+      const t2 = project3d(e2, n2, z0 + h, cx, cy, scale);
+      const t3 = project3d(e3, n3, z0 + h, cx, cy, scale);
+
+      const side2 = colSideAlt || colSide;
+      const faces = [
+        { pts: [b0, b1, t1, t0], col: colSide, d: (b0.d + b1.d + t1.d + t0.d) / 4 },
+        { pts: [b1, b2, t2, t1], col: side2, d: (b1.d + b2.d + t2.d + t1.d) / 4 },
+        { pts: [b2, b3, t3, t2], col: colSide, d: (b2.d + b3.d + t3.d + t2.d) / 4 },
+        { pts: [b3, b0, t0, t3], col: side2, d: (b3.d + b0.d + t0.d + t3.d) / 4 },
+        { pts: [t0, t1, t2, t3], col: colTop, d: (t0.d + t1.d + t2.d + t3.d) / 4 + 0.05 },
+      ];
+      faces.sort((a, b) => a.d - b.d);
+      for (const f of faces) {
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0].x, f.pts[0].y);
+        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
+        ctx.closePath();
+        ctx.fillStyle = f.col;
+        ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = 1; ctx.stroke(); }
+      }
+    }
+
+    function drawTree3d(ctx, e, n, z0, diam, h, cx, cy, scale) {
+      const r = Math.max(1.0, diam * 0.48);
+      const baseZ = z0 + Math.min(2.2, h * 0.18);
+      const apex = project3d(e, n, z0 + h, cx, cy, scale);
+      const trunkB = project3d(e, n, z0, cx, cy, scale);
+      const trunkT = project3d(e, n, baseZ + 0.6, cx, cy, scale);
+      ctx.strokeStyle = "#5c4033";
+      ctx.lineWidth = Math.max(2, scale * 0.35);
+      ctx.beginPath(); ctx.moveTo(trunkB.x, trunkB.y); ctx.lineTo(trunkT.x, trunkT.y); ctx.stroke();
+
+      const segs = 6;
+      const ring = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        ring.push(project3d(e + Math.cos(a) * r, n + Math.sin(a) * r, baseZ, cx, cy, scale));
+      }
+      const tris = [];
+      for (let i = 0; i < segs; i++) {
+        const p1 = ring[i], p2 = ring[(i + 1) % segs];
+        tris.push({
+          pts: [p1, p2, apex],
+          col: i % 2 === 0 ? "#1d4d34" : "#153a27",
+          d: (p1.d + p2.d + apex.d) / 3,
+        });
+      }
+      tris.sort((a, b) => a.d - b.d);
+      for (const tr of tris) {
+        ctx.beginPath();
+        ctx.moveTo(tr.pts[0].x, tr.pts[0].y);
+        ctx.lineTo(tr.pts[1].x, tr.pts[1].y);
+        ctx.lineTo(tr.pts[2].x, tr.pts[2].y);
+        ctx.closePath();
+        ctx.fillStyle = tr.col;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(52,211,153,0.42)";
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      }
+    }
+
+    function drawFerrisWheel3d(ctx, e, n, z0, diam, h, yawDeg, cx, cy, scale) {
+      const r = Math.max(3.5, Math.min(diam, h) * 0.46);
+      const zc = z0 + r + 1.5;
+      const rad = (yawDeg || 0) * Math.PI / 180;
+      const cosR = Math.cos(rad), sinR = Math.sin(rad);
+      const hub = project3d(e, n, zc, cx, cy, scale);
+      const legL = project3d(e - r * 0.45 * cosR, n - r * 0.45 * sinR, z0, cx, cy, scale);
+      const legR = project3d(e + r * 0.45 * cosR, n + r * 0.45 * sinR, z0, cx, cy, scale);
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.72)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(legL.x, legL.y); ctx.lineTo(hub.x, hub.y); ctx.lineTo(legR.x, legR.y);
+      ctx.stroke();
+
+      const spokes = 12;
+      const rim = [];
+      for (let i = 0; i < spokes; i++) {
+        const th = (i / spokes) * Math.PI * 2;
+        const pe = e + Math.cos(th) * r * cosR;
+        const pn = n + Math.cos(th) * r * sinR;
+        const pz = zc + Math.sin(th) * r;
+        const pt = project3d(pe, pn, pz, cx, cy, scale);
+        rim.push(pt);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.35)";
+        ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(hub.x, hub.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.88)";
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(rim[0].x, rim[0].y);
+      for (let i = 1; i < rim.length; i++) ctx.lineTo(rim[i].x, rim[i].y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    function renderMap3d() {
+      const canvas = document.getElementById("map3dCanvas");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cx = W / 2, cy = H * 0.54;
+      const scale = map3dState.zoom * dpr * (Math.min(W, H) / (460 * dpr));
+
+      ctx.fillStyle = "#0b0f14";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.strokeStyle = "rgba(63, 213, 232, 0.07)";
+      ctx.lineWidth = 1;
+      for (let g = -40; g <= 60; g += 5) {
+        const a1 = project3d(g, -30, 0, cx, cy, scale), a2 = project3d(g, 60, 0, cx, cy, scale);
+        ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.stroke();
+        const b1 = project3d(-40, g, 0, cx, cy, scale), b2 = project3d(40, g, 0, cx, cy, scale);
+        ctx.beginPath(); ctx.moveTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
+      }
+
+      // Beobachtete begehbare Boden-/Platz-Zellen (S.g)
+      const csGround = map3dState.cellSize || 2.0;
+      for (const gCell of (map3dState.staticLayer.g || [])) {
+        const ge = (gCell[0] + 0.5) * csGround, gn = (gCell[1] + 0.5) * csGround;
+        const hw = csGround * 0.49;
+        const p0 = project3d(ge - hw, gn - hw, 0.02, cx, cy, scale);
+        const p1 = project3d(ge + hw, gn - hw, 0.02, cx, cy, scale);
+        const p2 = project3d(ge + hw, gn + hw, 0.02, cx, cy, scale);
+        const p3 = project3d(ge - hw, gn + hw, 0.02, cx, cy, scale);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(38, 52, 70, 0.55)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(63, 213, 232, 0.14)";
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+
+      for (const z of (map3dState.staticLayer.z || [])) {
+        const [zid, zkind, poly] = z;
+        if (!poly || poly.length < 3) continue;
+        const proj = poly.map((p) => project3d(p[0], p[1], 0.05, cx, cy, scale));
+        ctx.beginPath();
+        ctx.moveTo(proj[0].x, proj[0].y);
+        for (let i = 1; i < proj.length; i++) ctx.lineTo(proj[i].x, proj[i].y);
+        ctx.closePath();
+        const zFill =
+          zkind === "corridor" ? "rgba(63, 213, 232, 0.09)" :
+          zkind === "exit" ? "rgba(52, 211, 153, 0.13)" :
+          zkind === "restricted" ? "rgba(248, 113, 113, 0.13)" : "rgba(251, 191, 36, 0.07)";
+        const zStroke =
+          zkind === "corridor" ? "rgba(63, 213, 232, 0.55)" :
+          zkind === "exit" ? "rgba(52, 211, 153, 0.75)" :
+          zkind === "restricted" ? "rgba(248, 113, 113, 0.75)" : "rgba(251, 191, 36, 0.45)";
+        ctx.fillStyle = zFill; ctx.fill();
+        ctx.strokeStyle = zStroke; ctx.lineWidth = 1.4 * dpr; ctx.stroke();
+        const midX = proj.reduce((s, p) => s + p.x, 0) / proj.length;
+        const midY = proj.reduce((s, p) => s + p.y, 0) / proj.length;
+        ctx.fillStyle = zStroke; ctx.font = `${9.5 * dpr}px monospace`;
+        ctx.fillText(zid.toUpperCase(), midX - 24 * dpr, midY);
+      }
+
+      const drawables = [];
+      const cs = map3dState.cellSize || 2.0;
+
+      for (const b of (map3dState.staticLayer.b || [])) {
+        const [bid, kind, e, n, z0, w, l, h, yaw] = b;
+        const yawDeg = Number(yaw || 0);
+        const pMid = project3d(e, n, z0 + h / 2, cx, cy, scale);
+        drawables.push({
+          d: pMid.d,
+          fn: () => {
+            if (kind === "tree" && w >= 2.2) {
+              drawTree3d(ctx, e, n, z0, Math.max(w, l), h, cx, cy, scale);
+            } else if (kind === "ferris_wheel") {
+              drawFerrisWheel3d(ctx, e, n, z0, w, h, yawDeg, cx, cy, scale);
+            } else {
+              let top = "#283546", side = "#1b2634", sideAlt = "#131b26", stroke = "rgba(138,151,166,0.36)";
+              if (kind === "stall") { top = "#523d2d"; side = "#36271c"; sideAlt = "#281c14"; stroke = "rgba(251,191,36,0.42)"; }
+              else if (kind === "tree") { top = "#1d4d34"; side = "#133322"; sideAlt = "#0e2619"; stroke = "rgba(52,211,153,0.42)"; }
+              else if (kind === "stage") { top = "#362b47"; side = "#221a30"; sideAlt = "#191224"; stroke = "rgba(167,139,250,0.45)"; }
+              else if (kind === "barrier") { top = "#7c3030"; side = "#4e1e1e"; sideAlt = "#3a1515"; stroke = "rgba(248,113,113,0.62)"; }
+              drawBox3d(ctx, e, n, z0, w, l, h, top, side, stroke, cx, cy, scale, yawDeg, sideAlt);
+            }
+            // Dezente Beschriftung fuer KI-rekonstruierte oder groessere orientierte Gebaeude
+            const bidStr = String(bid || "");
+            if (bidStr && !bidStr.startsWith("v_") && (map3dState.geoMode === "ai" || (kind === "building" && w >= 10))) {
+              const pTopLbl = project3d(e, n, z0 + h + 1.2, cx, cy, scale);
+              ctx.font = `${9.5 * dpr}px monospace`;
+              ctx.fillStyle = map3dState.geoMode === "ai" ? "rgba(63,213,232,0.88)" : "rgba(180,196,214,0.75)";
+              const yawTxt = Math.abs(yawDeg) >= 2 ? ` ${Math.round(yawDeg)}°` : "";
+              ctx.fillText(`${bidStr.toUpperCase()}${yawTxt}`, pTopLbl.x - 24 * dpr, pTopLbl.y);
+            }
+          },
+        });
+      }
+
+      for (const row of (map3dState.dynamic.c || [])) {
+        const [ix, iy, dens, _trend, vx, vy, conf, age_s] = row;
+        const e = (ix + 0.5) * cs, n = (iy + 0.5) * cs;
+        const barH = Math.min(5.2, 0.25 + dens * 0.72);
+        const alpha = Math.max(0.24, Math.min(0.88, conf * (age_s > 12 ? 0.55 : 0.92)));
+        const pMid = project3d(e, n, barH / 2, cx, cy, scale);
+        drawables.push({
+          d: pMid.d,
+          fn: () => {
+            drawBox3d(ctx, e, n, 0.05, cs * 0.88, cs * 0.88, barH,
+              densityColor(dens, alpha), densityColor(dens, alpha * 0.62),
+              age_s > 12 ? "rgba(251,191,36,0.7)" : "rgba(11,15,20,0.45)", cx, cy, scale);
+            if (Math.hypot(vx, vy) > 0.25) {
+              const p0 = project3d(e, n, barH + 0.2, cx, cy, scale);
+              const p1 = project3d(e + vx * 1.4, n + vy * 1.4, barH + 0.2, cx, cy, scale);
+              ctx.strokeStyle = "rgba(232,237,242,0.75)"; ctx.lineWidth = 1.2 * dpr;
+              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+            }
+          },
+        });
+      }
+
+      for (const pt of (map3dState.dynamic.p || [])) {
+        const [_tid, clsCode, e, n, z] = pt;
+        const p = project3d(e, n, z, cx, cy, scale);
+        drawables.push({
+          d: p.d + 0.2,
+          fn: () => {
+            if (clsCode >= 2 && clsCode <= 5) {
+              drawBox3d(ctx, e, n, 0.1, 2.2, 4.4, 1.8, "#f97316", "#b45309", "#fed7aa", cx, cy, scale);
+            } else if (clsCode === 7) {
+              ctx.fillStyle = "#38bdf8"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * dpr;
+              ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            } else {
+              ctx.fillStyle = clsCode === 6 ? "#ef4444" : "#3fd5e8";
+              ctx.beginPath(); ctx.arc(p.x, p.y, 2.5 * dpr, 0, Math.PI * 2); ctx.fill();
+            }
+          },
+        });
+      }
+
+      drawables.sort((a, b) => a.d - b.d);
+      for (const item of drawables) item.fn();
+
+      if (map3dState.showCams) {
+        for (const k of (map3dState.dynamic.k || [])) {
+          const [cid, kind, ce, cn, cz, yaw, _pitch, fov, zoom, te, tn] = k;
+          const pBase = project3d(ce, cn, 0, cx, cy, scale);
+          const pTop = project3d(ce, cn, cz, cx, cy, scale);
+          ctx.strokeStyle = kind === "ptz_4k" ? "#3fd5e8" : "#8a97a6";
+          ctx.lineWidth = 2 * dpr;
+          ctx.beginPath(); ctx.moveTo(pBase.x, pBase.y); ctx.lineTo(pTop.x, pTop.y); ctx.stroke();
+
+          const rFov = kind === "ptz_4k" ? 26 : 32;
+          const aL = ((yaw - fov / 2) * Math.PI) / 180, aR = ((yaw + fov / 2) * Math.PI) / 180;
+          const fL = project3d(ce + Math.sin(aL) * rFov, cn + Math.cos(aL) * rFov, 0.1, cx, cy, scale);
+          const fR = project3d(ce + Math.sin(aR) * rFov, cn + Math.cos(aR) * rFov, 0.1, cx, cy, scale);
+          ctx.fillStyle = kind === "ptz_4k" ? "rgba(63,213,232,0.12)" : "rgba(148,163,184,0.07)";
+          ctx.beginPath(); ctx.moveTo(pTop.x, pTop.y); ctx.lineTo(fL.x, fL.y); ctx.lineTo(fR.x, fR.y); ctx.closePath(); ctx.fill();
+
+          if (te !== null && tn !== null) {
+            const pTgt = project3d(te, tn, 1.4, cx, cy, scale);
+            ctx.strokeStyle = "#3fd5e8"; ctx.lineWidth = 1.8 * dpr;
+            ctx.setLineDash([5 * dpr, 4 * dpr]);
+            ctx.beginPath(); ctx.moveTo(pTop.x, pTop.y); ctx.lineTo(pTgt.x, pTgt.y); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath(); ctx.arc(pTgt.x, pTgt.y, 7 * dpr, 0, Math.PI * 2); ctx.stroke();
+          }
+
+          ctx.fillStyle = kind === "ptz_4k" ? "#3fd5e8" : (kind === "drone" ? "#fbbf24" : "#e8edf2");
+          ctx.beginPath(); ctx.arc(pTop.x, pTop.y, 4 * dpr, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#e8edf2"; ctx.font = `bold ${10 * dpr}px monospace`;
+          ctx.fillText(`${cid}${kind === "ptz_4k" ? " " + zoom + "x" : ""}`, pTop.x + 6 * dpr, pTop.y - 4 * dpr);
+        }
+      }
+    }
+
+    (function bindMap3dControls() {
+      const c = document.getElementById("map3dCanvas");
+      if (!c) return;
+      c.addEventListener("contextmenu", (e) => e.preventDefault());
+      c.addEventListener("mousedown", (e) => {
+        map3dState.dragging = true;
+        map3dState.rightDrag = e.button === 2 || e.shiftKey;
+        map3dState.dragMoved = false;
+        map3dState.lastX = e.clientX; map3dState.lastY = e.clientY;
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!map3dState.dragging) return;
+        const dx = e.clientX - map3dState.lastX, dy = e.clientY - map3dState.lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) map3dState.dragMoved = true;
+        map3dState.lastX = e.clientX; map3dState.lastY = e.clientY;
+        if (map3dState.rightDrag) {
+          const panStep = 0.14 * (10 / Math.max(3, map3dState.zoom));
+          map3dState.panE -= dx * panStep; map3dState.panN += dy * panStep;
+        } else {
+          map3dState.yaw += dx * 0.008;
+          map3dState.pitch = Math.max(0.24, Math.min(1.55, map3dState.pitch + dy * 0.007));
+        }
+        renderMap3d();
+      });
+      window.addEventListener("mouseup", async (e) => {
+        if (!map3dState.dragging) return;
+        const wasClick = !map3dState.dragMoved && !map3dState.rightDrag && e.target === c;
+        map3dState.dragging = false;
+        if (wasClick) {
+          const rect = c.getBoundingClientRect();
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const sx = (e.clientX - rect.left) * dpr, sy = (e.clientY - rect.top) * dpr;
+          const cx = c.width / 2, cy = c.height * 0.54;
+          const scale = map3dState.zoom * dpr * (Math.min(c.width, c.height) / (460 * dpr));
+          const [ge, gn] = screenToGroundENU(sx, sy, cx, cy, scale);
+          if (Math.abs(ge) < 60 && Math.abs(gn) < 60) {
+            await fetch("/api/ptz/goto", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ e_m: ge, n_m: gn, hold_s: 12.0 }),
+            });
+            pollMap3dLite();
+          }
+        }
+      });
+      c.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        map3dState.zoom = Math.max(3.5, Math.min(28.0, map3dState.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+        renderMap3d();
+      }, { passive: false });
+    })();
+
+    // ---- SSE Live Event Bus ----
+    function connectSSE() {
+      const es = new EventSource("/api/events");
+      es.onmessage = (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          if (ev.type === "supervisor_thinking") {
+            document.getElementById("pillSup").textContent = "ANALYSE...";
+          } else if (ev.type === "supervisor_result") {
+            document.getElementById("pillSup").textContent = `${ev.decision || "OK"} (${ev.latency_ms || 0}ms)`;
+            if (ev.chat_to_user) addLogEntry("l2", `L2 · ${ev.decision || "INFO"}`, `${ev.latency_ms || 0}ms`, ev.chat_to_user);
+            pollState();
+          } else if (ev.type === "qwen_log" && ev.line && !ev.line.includes("wait(")) {
+            addLogEntry("l1", "L1 · EXEC", new Date().toLocaleTimeString(), ev.line);
+            pollState();
+          } else if (ev.type === "radio") {
+            addLogEntry("l2", ev.title || "LAGE", ev.time || "", ev.text || "");
+            pollState();
+          }
+        } catch (_) {}
+      };
+      es.onerror = () => { es.close(); setTimeout(connectSSE, 3000); };
+    }
+
+    connectSSE();
+    pollState();
+    pollMiniRadar();
+    pollCameras();
+    setInterval(pollState, 1200);
+    setInterval(pollMiniRadar, 2500);
+    setInterval(() => { if (sideTab === "cams") pollCameras(); }, 3000);
+    loadNotes().then(() => openNote(currentNote));
+  </script>
+</body>
+</html>

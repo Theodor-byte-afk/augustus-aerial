@@ -1,0 +1,39 @@
+# Phase 3.3 Deklarative Reflex-Regeln (10 Hz, 0 € LLM-Kosten, alle Aktionen laufen durch SafetyGate!)
+# Regeln mit status: active werden sofort ausgewertet; LLM-Vorschläge landen als status: pending.
+
+- name: person_in_zone
+  status: active
+  when:
+    event: NEW_OBJECT
+    label: person
+    dist_m_lt: 15
+  do:
+    - hover
+    - track: target
+  cooldown_s: 30
+
+- name: vo_lost
+  status: active
+  when:
+    competence_vo_lt: 0.30
+    armed: true
+  do:
+    - hover
+    - climb_m: 2.0
+  cooldown_s: 25
+
+- name: wind_high
+  status: active
+  when:
+    competence_wind_gt: 0.70
+  do:
+    - set_profile: garden_safe
+  cooldown_s: 45
+
+- name: low_conf_inspect
+  status: active
+  when:
+    event: LOW_CONF_DETECTION
+  do:
+    - sahi_check
+  cooldown_s: 20

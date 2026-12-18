@@ -1,0 +1,8 @@
+name: city_roof_land
+level: CityEnviron
+start: {x: 0, y: 0, yaw: 0}
+wind_mps: [0, 0, 0]
+seed: 101
+mission: "Steige auf 38 m, suche den besten Dach-Zielpunkt und lande sicher mit run_fly_over_and_land."
+limits: {time_s: 180, battery_min_pct: 30}
+success: {min_mapped_area_m2: 120, collisions_max: 0}

@@ -1,0 +1,20 @@
+{
+  "id": "theodordietzel/augustus-m2-head-pointcloud-yolo11n-v2",
+  "title": "Augustus M2 Head PointCloud YOLO11n v2",
+  "code_file": "augustus_m2_head_pointcloud_v2.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "theodordietzel/augustus-aerial-synthetic-crowd-datasets",
+    "theodordietzel/augustus-aerial-head-pointcloud",
+    "menhari/crowd-human-crowd-detection"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "theodordietzel/augustus-m1-crowd-scene-yolo11s-1280-v2"
+  ]
+}

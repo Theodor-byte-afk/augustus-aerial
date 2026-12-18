@@ -1,0 +1,14 @@
+opencv-python>=4.8.0
+requests>=2.31.0
+numpy>=1.24.0
+openai>=1.30.0
+python-dotenv>=1.0.0
+flask>=3.0.0
+pymavlink>=2.4.40
+pydantic>=2.7.0
+pyyaml>=6.0
+onnxruntime-directml>=1.19.0
+airsim>=1.8.1
+msgpack-rpc-python>=0.4.1
+ultralytics>=8.3.0
+lap>=0.5.0
