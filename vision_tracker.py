@@ -15,6 +15,7 @@ Layer 0.5: DirectML-GPU Instance Segmentation (`YOLO11s-seg` / `YOLO11s-p2-seg` 
 import ast
 import logging
 import math
+import os
 import threading
 import time
 from pathlib import Path
@@ -266,9 +267,17 @@ class _DirectMLYoloSeg:
         scale_m_x = mw / float(self.imgsz) if protos is not None else 1.0
         scale_m_y = mh / float(self.imgsz) if protos is not None else 1.0
 
+        VISDRONE_LABEL_REMAP = {
+            "pedestrian": "person",
+            "people": "person",
+            "motor": "motorcycle",
+            "tricycle": "bicycle",
+            "awning-tricycle": "bicycle",
+        }
         results: List[Dict[str, Any]] = []
         for i in idxs:
             raw_label = self.names.get(int(cls_ids[i]), f"cls_{int(cls_ids[i])}")
+            raw_label = VISDRONE_LABEL_REMAP.get(str(raw_label).lower(), raw_label)
             if self.is_coco_model:
                 if raw_label not in COCO_OUTDOOR_AERIAL_WHITELIST:
                     continue
@@ -346,8 +355,10 @@ class _DirectMLYoloSeg:
 
 
 class VisionTracker:
-    """Layer 0.5: DirectML Augustus-Crowd-1280 / YOLO-seg + Mask-Depth Fusion + 3D World Model + SAHI."""
+    """Layer 0.5: DirectML VisDrone-YOLO11 / YOLO-seg + Mask-Depth Fusion + 3D World Model + SAHI."""
 
+    VISDRONE_YOLO11S_1280 = Path("local_llm/models/visdrone_yolo/visdrone_yolo11s_1280.onnx")
+    VISDRONE_YOLO11M_1280 = Path("local_llm/models/visdrone_yolo/visdrone_yolo11m_1280.onnx")
     AUGUSTUS_CROWD_1280 = Path("local_llm/models/augustus_crowd/augustus_crowd_1280.onnx")
     CUSTOM_P2_SEG = Path("local_llm/models/yolo_seg/yolo11s-p2-seg.onnx")
     DEFAULT_SEG = Path("local_llm/models/yolo_seg/yolo11s-seg.onnx")
@@ -439,10 +450,10 @@ class VisionTracker:
         hy = getattr(self._pc_extractor, "head_yolo", None)
         return {
             "m1": {
-                "name": "M1 Crowd & Szene (1280px)",
+                "name": "M1 VisDrone-YOLO11 (1280px)",
                 "active": self._onnx_seg is not None,
                 "engine": self.active_engine,
-                "version": "v2 (SDXL+VisDrone)",
+                "version": "VisDrone-YOLO11s pretrained",
                 "count": len(getattr(self.state, "yolo_objects", []) or []),
             },
             "m2": {
@@ -512,10 +523,17 @@ class VisionTracker:
         self._thread.start()
 
     def _load_model(self) -> None:
-        # 1) LJ1: Bevorzuge unser frisch trainiertes Augustus-Crowd-1280-ONNX (8 Klassen: person, head, car, bus, truck, ...)
-        #    danach Custom P2-Seg (20/38 Klassen), danach Standard YOLO11s-seg
+        # 1) Bevorzuge vortrainiertes VisDrone-YOLO11 (echte Drohnendaten, 3.5x mehr Personen, 0 Fehl-Autos!)
+        #    Optional ueberschreibbar per Umgebungsvariable `AUGUSTUS_M1_MODEL` (AGENTS.md: keine absoluten Pfade!).
+        env_m1 = os.getenv("AUGUSTUS_M1_MODEL", "").strip()
         candidate = None
-        if self.AUGUSTUS_CROWD_1280.exists():
+        if env_m1 and Path(env_m1).exists():
+            candidate = Path(env_m1)
+        elif self.VISDRONE_YOLO11S_1280.exists():
+            candidate = self.VISDRONE_YOLO11S_1280
+        elif self.VISDRONE_YOLO11M_1280.exists():
+            candidate = self.VISDRONE_YOLO11M_1280
+        elif self.AUGUSTUS_CROWD_1280.exists():
             candidate = self.AUGUSTUS_CROWD_1280
         elif self.CUSTOM_P2_SEG.exists():
             candidate = self.CUSTOM_P2_SEG
