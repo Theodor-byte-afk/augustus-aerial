@@ -442,21 +442,18 @@ class HeadYoloDetector:
 
             tiles: List[Tuple[int, int, int, int]] = []
             if W >= 3200:
-                # 4K-Modus (z. B. 3840x2160):
-                # 1) Lueckenloses 4x3-Ueberlappungsraster (12 Kacheln ~1050x810px -> volle 4K-Flaeche ohne Luecken!)
-                # 2) + 5 native 1:1 480x480 Fernfeld-Zoom-Kacheln auf der oberen/mittleren Platzhaelfte fuer ferne Koepfe!
-                tw, th = max(T, int(W * 0.28)), max(T, int(H * 0.38))
-                for ty1 in _grid_starts(H, th, 3):
+                # 4K-Echtzeit-Modus (3840x2160):
+                # Schnelles, lueckenloses 4x2-Ueberlappungsraster (8 Kacheln -> ~75 ms statt 171 ms, verdoppelt KI-Hz!)
+                tw, th = max(T, int(W * 0.28)), max(T, int(H * 0.56))
+                for ty1 in _grid_starts(H, th, 2):
                     for tx1 in _grid_starts(W, tw, 4):
                         tiles.append((tx1, ty1, min(W, tx1 + tw), min(H, ty1 + th)))
-                zy1 = max(0, min(H - T, int(H * 0.36)))
-                for zx1 in _grid_starts(W, T, 5):
-                    tiles.append((zx1, zy1, min(W, zx1 + T), min(H, zy1 + T)))
             elif W >= 1800:
-                # Full-HD-Modus (z. B. 1920x1080): exakte 1:1-Pixel 480x480 Kacheln (5x3 = 15 Kacheln, 0% Skalierungsverlust!)
-                for ty1 in _grid_starts(H, T, 3):
-                    for tx1 in _grid_starts(W, T, 5):
-                        tiles.append((tx1, ty1, min(W, tx1 + T), min(H, ty1 + T)))
+                # Full-HD-Echtzeit-Modus (1920x1080): schnelles 4x2-Raster (~75 ms -> ~5 Hz KI-Frequenz!)
+                tw, th = max(T, int(W * 0.28)), max(T, int(H * 0.56))
+                for ty1 in _grid_starts(H, th, 2):
+                    for tx1 in _grid_starts(W, tw, 4):
+                        tiles.append((tx1, ty1, min(W, tx1 + tw), min(H, ty1 + th)))
             elif W >= T and H >= T:
                 # Standard 720p-Modus (1280x720): 3x2-Raster
                 xs = sorted({0, max(0, (W - T) // 2), max(0, W - T)})
