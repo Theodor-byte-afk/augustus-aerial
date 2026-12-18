@@ -410,6 +410,28 @@ class VisionTracker:
         self._pending_yaw: Optional[float] = None
         self._act_thread: Optional[threading.Thread] = None
 
+        # Entkoppelte Echtzeit-Pipeline:
+        # - `_display_thread` liest Kamera/Video flüssig mit 25–30 FPS und zeichnet das neueste KI-Overlay ohne zu warten!
+        # - `_thread` (KI-Worker) holt sich immer das frischeste native 4K-Frame für M1/M2/M3/Depth/SegFormer!
+        self._cap_lock = threading.Lock()
+        self._cap_cond = threading.Condition(self._cap_lock)
+        self._latest_hd_frame: Optional[np.ndarray] = None
+        self._latest_work_frame: Optional[np.ndarray] = None
+        self._latest_mode: str = "sim"
+        self._latest_frame_seq: int = 0
+        self._display_fps: float = 0.0
+        self._ai_fps: float = 0.0
+        self._overlay_lock = threading.Lock()
+        self._overlay_snap: Dict[str, Any] = {
+            "detected": [],
+            "active_id": None,
+            "track_id": None,
+            "depth_map": None,
+            "pc_draw": {},
+            "pose_draw": {},
+        }
+        self._display_thread: Optional[threading.Thread] = None
+
     def get_yolo_models_status(self) -> Dict[str, Any]:
         """Liefert den Live-Status aller 3 YOLO-Modelle (M1 Crowd, M2 Head-PointCloud, M3 PTZ-Pose)."""
         pc = self._last_pc_result or {}
@@ -481,6 +503,9 @@ class VisionTracker:
         if self._act_thread is None or not self._act_thread.is_alive():
             self._act_thread = threading.Thread(target=self._actuator_loop, daemon=True)
             self._act_thread.start()
+        if self._display_thread is None or not self._display_thread.is_alive():
+            self._display_thread = threading.Thread(target=self._display_loop, daemon=True)
+            self._display_thread.start()
         if self._thread is not None and self._thread.is_alive():
             return
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -720,7 +745,7 @@ class VisionTracker:
         now_m = time.monotonic()
         dt = max(0.0, min(1.0, now_m - self._video_last_read_mono))
         self._video_last_read_mono = now_m
-        skip = max(0, int(round(dt * min(30.0, max(10.0, self._video_fps)))) - 1)
+        skip = max(0, int(round(dt * min(65.0, max(10.0, self._video_fps)))) - 1)
         for _ in range(min(skip, 10)):
             if not self._video_cap.grab():
                 self._video_cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
@@ -797,14 +822,161 @@ class VisionTracker:
                 return sim_frame
         return self._get_sim_frame()
 
-    def _run(self) -> None:
-        self._load_model()
-        frames = 0
+    def _render_overlay_fast(
+        self,
+        annotated: np.ndarray,
+        hd_w: int,
+        hd_h: int,
+        mode: str,
+    ) -> None:
+        """
+        Ultraschnelles (< 6 ms) Live-Overlay für den entkoppelten 25–30-FPS-Display-Thread.
+        Zeichnet immer den aktuellsten KI-Stand (M1, M2 3D-PointCloud, M3 Pose, Heatmap, HUD)
+        über das flüssig laufende Live-Video, ohne je auf die GPU zu warten!
+        """
+        disp_h, disp_w = annotated.shape[:2]
+        ui_s = max(1.0, disp_w / 1000.0)
+        with self._overlay_lock:
+            snap = dict(self._overlay_snap)
+        detected = snap.get("detected") or []
+        active_id = snap.get("active_id")
+        track_id = snap.get("track_id")
+        pc_draw = snap.get("pc_draw") or self._last_pc_result or {}
+        pose_draw = snap.get("pose_draw") or self._last_pose_result or {}
+
+        # 0) Optionale Live-Personendichte-Heatmap (schnell auf kleinem Raster intern)
+        if self.heatmap_overlay_enabled:
+            pc_pts_hm = pc_draw.get("person_points") or []
+            if pc_pts_hm:
+                ep_norm = self.crowd_physics.get_metrics().get("panic_epicenter_norm")
+                CrowdPhysicsEngine.draw_density_heatmap(
+                    annotated, pc_pts_hm, alpha=0.28, panic_epicenter_norm=ep_norm
+                )
+
+        # 1) M1 Fahrzeug-/Objekt-Boxen
+        for d in detected:
+            lbl = str(d.get("label") or "")
+            if lbl.lower() in ("person", "head"):
+                continue  # Personen/Köpfe kommen fein aus M2 PointCloud + M3 Skelett
+            bn = d.get("bbox_norm")
+            if not bn or len(bn) < 4:
+                continue
+            x1 = max(0, min(disp_w - 1, int(float(bn[0]) * disp_w)))
+            y1 = max(0, min(disp_h - 1, int(float(bn[1]) * disp_h)))
+            x2 = max(0, min(disp_w - 1, int(float(bn[2]) * disp_w)))
+            y2 = max(0, min(disp_h - 1, int(float(bn[3]) * disp_h)))
+            tid = d.get("id")
+            is_act = (active_id is not None and tid == active_id)
+            col = (0, 220, 255) if is_act else (232, 180, 50)
+            cv2.rectangle(annotated, (x1, y1), (x2, y2), col, max(1, int(round(1.4 * ui_s))))
+            d_m = d.get("d_front_m")
+            tag = f"#{tid} {lbl}" + (f" {d_m:.1f}m" if isinstance(d_m, (int, float)) else "")
+            cv2.putText(
+                annotated,
+                tag,
+                (x1, max(int(26 * ui_s), y1 - 4)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                round(0.38 * ui_s, 2),
+                col,
+                max(1, int(round(ui_s))),
+                cv2.LINE_AA,
+            )
+
+        # 2) M2 Live 3D-PointCloud (ultrafeine Punkte + gebäudefreie Fußgänger-Trails)
+        pc_list = pc_draw.get("person_points") or []
+        placed_labels: List[Tuple[int, int]] = []
+        max_trail_px = 16.0 * (disp_w / 800.0)
+        dot_thick_line = max(1, int(round(ui_s * 0.9)))
+        min_lbl_dx = int(round(46 * ui_s))
+        min_lbl_dy = int(round(18 * ui_s))
+        id_font_s = round(0.26 * ui_s, 2)
+        id_thick = max(1, int(round(ui_s * 0.85)))
+        am_tr = self._cached_aerial_map
+        pan_tr = self._panoptic
+        b_block_ids = set()
+        if am_tr is not None and pan_tr is not None and pan_tr.aerial_list:
+            for bi, bnm in enumerate(pan_tr.aerial_list):
+                if bnm in ("building_wall", "tree_single"):
+                    b_block_ids.add(bi)
+
+        for pp in pc_list:
+            if pp.get("state") == "coasting":
+                continue
+            px_d = int(round(float(pp["u_norm"]) * disp_w))
+            py_d = int(round(float(pp["v_norm"]) * disp_h))
+            spd_p = float(pp.get("speed_mps", 0.0))
+            ring_col = (80, 255, 130) if spd_p >= 0.4 else (232, 213, 63)
+            trail_uv = pp.get("trail_uv") or []
+            if len(trail_uv) >= 3 and 0.45 <= spd_p <= 3.2 and int(pp.get("hits", 0)) >= 5:
+                pts_px = [(int(round(float(tu) * disp_w)), int(round(float(tv) * disp_h))) for tu, tv in trail_uv[-6:]]
+                for ti in range(len(pts_px) - 1):
+                    p0, p1 = pts_px[ti], pts_px[ti + 1]
+                    if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > max_trail_px:
+                        continue
+                    if am_tr is not None and b_block_ids:
+                        mx_i = max(0, min(am_tr.shape[1] - 1, int(round(((p0[0] + p1[0]) * 0.5 / disp_w) * (am_tr.shape[1] - 1)))))
+                        my_i = max(0, min(am_tr.shape[0] - 1, int(round(((p0[1] + p1[1]) * 0.5 / disp_h) * (am_tr.shape[0] - 1)))))
+                        if int(am_tr[my_i, mx_i]) in b_block_ids:
+                            continue
+                    cv2.line(annotated, p0, p1, (60, 220, 120), dot_thick_line, cv2.LINE_AA)
+            dot_r = max(2, int(round((2.0 if spd_p >= 0.45 else 1.3) * ui_s)))
+            cv2.circle(annotated, (px_d, py_d), dot_r, ring_col, -1, cv2.LINE_AA)
+            if all(abs(px_d - lx0) > min_lbl_dx or abs(py_d - ly0) > min_lbl_dy for lx0, ly0 in placed_labels):
+                placed_labels.append((px_d, py_d))
+                num_txt = str(pp["pt_id"])
+                lx = min(disp_w - int(26 * ui_s), px_d + int(4 * ui_s))
+                ly = max(int(30 * ui_s), py_d - int(2 * ui_s))
+                sh = max(1, int(round(ui_s)))
+                cv2.putText(annotated, num_txt, (lx + sh, ly + sh), cv2.FONT_HERSHEY_SIMPLEX, id_font_s, (10, 12, 16), id_thick, cv2.LINE_AA)
+                cv2.putText(annotated, num_txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, id_font_s, ring_col, id_thick, cv2.LINE_AA)
+
+        # 3) M3 Situatives PTZ-Pose/Skelett-Overlay
+        if pose_draw and pose_draw.get("active"):
+            SituationalPoseAnalyzer.draw_overlay(annotated, pose_draw)
+
+        # 4) Echtzeit-HUD mit getrennter Video-FPS und 4K-KI-Frequenz!
+        pc_n = int(pc_draw.get("person_count", 0))
+        pc_mov = int(pc_draw.get("moving_person_count", 0))
+        m2_tag = f"M2:Head({pc_n}P)" if pc_draw.get("head_yolo_active") else "M2:OFF"
+        m3_n = int(pose_draw.get("count", 0))
+        m3_tag = f"M3:Pose({m3_n} skel)" if (self._pose_m3 and self._pose_m3.available) else "M3:OFF"
+        res_tag = f"{hd_w}x{hd_h}[4K]" if hd_w >= 3200 else (f"{hd_w}x{hd_h}[HD]" if hd_w >= 1900 else f"{disp_w}x{disp_h}")
+        hud = (
+            f"{mode.upper()} {res_tag} | VID {self._display_fps:.0f} FPS · KI {self._ai_fps:.1f} Hz"
+            f" | {m2_tag} + {m3_tag} | 3D-PC:{pc_n}P ({pc_mov} mov)"
+        )
+        if track_id is not None:
+            hud += f" | TRACK #{track_id}"
+        bar_h = int(round(24 * ui_s))
+        cv2.rectangle(annotated, (0, 0), (disp_w, bar_h), (18, 20, 26), -1)
+        cv2.putText(
+            annotated,
+            hud,
+            (int(round(10 * ui_s)), int(round(17 * ui_s))),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            round(0.45 * ui_s, 2),
+            (220, 235, 255),
+            max(1, int(round(ui_s))),
+            cv2.LINE_AA,
+        )
+
+    def _display_loop(self) -> None:
+        """
+        Entkoppelter Echtzeit-Video- & Display-Thread (25–30 FPS):
+        Liest das Live-Geschehen ungebremst, speist den 4K-KI-Worker mit dem jeweils frischesten
+        4K-Frame und rendert den Browser-Stream flüssig mit dem aktuellen KI-Overlay!
+        """
+        disp_frames = 0
         fps_t0 = time.monotonic()
+        last_raw_notify = 0.0
+        target_dt = 1.0 / 28.0  # ~28 FPS flüssiges Live-Video
 
         while self.state.running:
+            t_loop0 = time.monotonic()
             with self.state.lock:
                 mode = self.state.video_source_mode
+                has_viewers = getattr(self.state, "mjpeg_viewers", 0) > 0
+                has_prev_jpg = self.state.annotated_jpeg is not None
 
             raw_in = self._read_next_frame(mode)
             if raw_in is None:
@@ -813,28 +985,87 @@ class VisionTracker:
                         self.state.vision_status = "Warte auf Drohnen-Video (UDP 5600)..."
                     elif mode == "webcam":
                         self.state.vision_status = "Keine PC-Webcam an Index 0 gefunden"
-                time.sleep(0.1)
+                time.sleep(0.05)
                 continue
 
-            # Dual-Resolution 4K-Pipeline:
-            # - `hd_frame`: volle native Auflösung (1080p / 4K bis 3840x2160) für M2 Head-YOLO Kacheln & M3 PTZ-Pose!
-            # - `frame`: 1280x720 Arbeitsframe für schnelles Depth Anything V2, SegFormer, VO, Crowd-Physik & M1!
-            hd_frame = raw_in
+            hd_h, hd_w = raw_in.shape[:2]
+            work_frame = cv2.resize(raw_in, (1280, 720), interpolation=cv2.INTER_AREA) if (hd_w > 1280 or hd_h > 720) else raw_in
+
+            # Neuestes 4K-Frame für den asynchronen KI-Worker bereitstellen (alte Frames werden übersprungen!)
+            with self._cap_cond:
+                self._latest_hd_frame = raw_in
+                self._latest_work_frame = work_frame
+                self._latest_mode = mode
+                self._latest_frame_seq += 1
+                self._cap_cond.notify_all()
+
+            # Depth Anything V2 (~6 Hz) mit frischem 720p-Arbeitsframe versorgen
+            now_m = time.monotonic()
+            if (now_m - last_raw_notify) >= 0.16:
+                last_raw_notify = now_m
+                with self.state.lock:
+                    self.state.raw_frame = work_frame
+                    self.state.raw_frame_seq = getattr(self.state, "raw_frame_seq", 0) + 1
+                raw_cond = getattr(self.state, "raw_frame_cond", None)
+                if raw_cond is not None:
+                    with raw_cond:
+                        raw_cond.notify_all()
+
+            # Flüssigen Live-Feed (1080p für 25–30 FPS im Browser, während KI auf vollem 4K rechnet!) encoden
+            render_now = has_viewers or (not has_prev_jpg) or ((now_m - self._last_overlay_ts) >= 0.5)
+            if render_now:
+                if hd_w > 1920:
+                    disp_img = cv2.resize(raw_in, (1920, 1080), interpolation=cv2.INTER_AREA)
+                else:
+                    disp_img = raw_in.copy()
+                self._render_overlay_fast(disp_img, hd_w, hd_h, mode)
+                ok_enc, jpg_buf = cv2.imencode(".jpg", disp_img, [int(cv2.IMWRITE_JPEG_QUALITY), 76])
+                if ok_enc:
+                    jpg_bytes = jpg_buf.tobytes()
+                    self._last_overlay_ts = now_m
+                    with self.state.lock:
+                        self.state.annotated_frame = disp_img
+                        self.state.annotated_jpeg = jpg_bytes
+                        self.state.annotated_seq += 1
+                    with self.state.frame_cond:
+                        self.state.frame_cond.notify_all()
+
+            disp_frames += 1
+            now_e = time.monotonic()
+            if (now_e - fps_t0) >= 1.0:
+                self._display_fps = disp_frames / (now_e - fps_t0)
+                disp_frames = 0
+                fps_t0 = now_e
+
+            rem = target_dt - (time.monotonic() - t_loop0)
+            if rem > 0.002:
+                time.sleep(rem)
+
+    def _run(self) -> None:
+        self._load_model()
+        frames = 0
+        fps_t0 = time.monotonic()
+        last_ai_seq = 0
+
+        while self.state.running:
+            # Immer das NEUESTE native 4K-Frame vom entkoppelten Display-Thread holen (0 Lag-Aufstau!)
+            with self._cap_cond:
+                while self.state.running and self._latest_frame_seq == last_ai_seq:
+                    self._cap_cond.wait(timeout=0.25)
+                if not self.state.running or self._latest_hd_frame is None:
+                    continue
+                hd_frame = self._latest_hd_frame
+                frame = self._latest_work_frame
+                mode = self._latest_mode
+                last_ai_seq = self._latest_frame_seq
+
             hd_h, hd_w = hd_frame.shape[:2]
-            if hd_w > 1280 or hd_h > 720:
-                frame = cv2.resize(hd_frame, (1280, 720), interpolation=cv2.INTER_AREA)
-            else:
-                frame = hd_frame
             h, w = frame.shape[:2]
-            # Volle native Auflösung auch für den Live-MJPEG-Stream (inkl. echtem 4K 3840x2160)!
-            disp_w = hd_w
-            disp_h = hd_h
-            now_pre = time.monotonic()
-            with self.state.lock:
-                has_viewers = getattr(self.state, "mjpeg_viewers", 0) > 0
-                has_prev_jpg = self.state.annotated_jpeg is not None
-            render_overlay = has_viewers or (not has_prev_jpg) or ((now_pre - self._last_overlay_ts) >= 1.0)
-            annotated = hd_frame.copy() if render_overlay else None
+            disp_w = w
+            disp_h = h
+            # Overlay-Rendering & MJPEG-Encoding übernimmt jetzt der entkoppelte 25–30-FPS-Display-Thread!
+            render_overlay = False
+            annotated = None
 
             depth_map = None
             if self.depth_estimator is not None:
@@ -1342,34 +1573,32 @@ class VisionTracker:
                 jpg_bytes = jpg_buf.tobytes() if ok_enc else None
                 self._last_overlay_ts = time.monotonic()
 
+            # Atomares KI-Overlay-Update für den entkoppelten 25–30-FPS-Display-Thread!
+            with self.state.lock:
+                cur_active_id = self.state.active_track_id
+            with self._overlay_lock:
+                self._overlay_snap = {
+                    "detected": list(detected),
+                    "active_id": cur_active_id,
+                    "track_id": track_id,
+                    "depth_map": depth_map,
+                    "pc_draw": dict(self._last_pc_result or {}),
+                    "pose_draw": dict(self._last_pose_result or {}),
+                }
+
             frames += 1
             now = time.monotonic()
             if now - fps_t0 >= 1.0:
                 fps = frames / (now - fps_t0)
+                self._ai_fps = fps
                 frames = 0
                 fps_t0 = now
                 with self.state.lock:
-                    self.state.vision_fps = fps
-                    self.state.vision_status = f"{self.active_engine} ({fps:.1f} FPS)"
+                    self.state.vision_fps = self._display_fps if self._display_fps > 1.0 else fps
+                    self.state.vision_status = f"{self.active_engine} (VID {self._display_fps:.0f} FPS · KI {fps:.1f} Hz)"
 
             with self.state.lock:
-                self.state.raw_frame = frame  # Volle 1280x720 Auflösung für Depth & SAHI!
-                self.state.raw_frame_seq = getattr(self.state, "raw_frame_seq", 0) + 1
-                if annotated is not None:
-                    self.state.annotated_frame = annotated
                 self.state.yolo_objects = detected
-                if jpg_bytes is not None:
-                    self.state.annotated_jpeg = jpg_bytes
-                    self.state.annotated_seq += 1
-
-            raw_cond = getattr(self.state, "raw_frame_cond", None)
-            if raw_cond is not None:
-                with raw_cond:
-                    raw_cond.notify_all()
-
-            if jpg_bytes is not None:
-                with self.state.frame_cond:
-                    self.state.frame_cond.notify_all()
 
             if hasattr(self.state, "temporal") and self.state.temporal is not None:
                 # WICHTIG: Sauberes Rohbild (`frame`) übergeben, NICHT `annotated`!
