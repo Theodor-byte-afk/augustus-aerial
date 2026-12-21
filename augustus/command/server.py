@@ -74,10 +74,12 @@ class AugustusV2Runtime:
         self.pointcloud_enabled = True
         self.debug_ids_enabled = True
         self.pose_check_enabled = True
-        self.coupled_skeleton_only = True
+        self.coupled_skeleton_only = False
         self._sensor_epoch = 0
         self._fast_pose: Any = None
         self._fast_pose_loaded = False
+        self._wide_pose: Any = None
+        self._wide_pose_loaded = False
         self._live_pose_next_id = 1
         self._live_pose_tracks: Dict[int, Dict[str, Any]] = {}
         self._reolink_cred: Optional[Tuple[str, str, str]] = None
@@ -311,21 +313,38 @@ class AugustusV2Runtime:
         self._log_ui_event("KAMERA", f"Live-RTSP verbunden ({cam_id}, unkalibriert)")
         return {"ok": True, "cam_id": cam_id}
 
-    def _get_fast_pose(self) -> Any:
-        """Lädt einmalig das 6,7-ms-YOLO11n-Pose-480-Modell (DirectML) für echte 24-Hz-Arm-/Kopf-Verfolgung."""
-        if not self._fast_pose_loaded:
-            self._fast_pose_loaded = True
-            fast_p = Path("local_llm/models/augustus_pose/yolo11n_pose_480.onnx")
-            if fast_p.exists():
-                try:
-                    from situational_pose import SituationalPoseAnalyzer
+    def _get_active_pose_model(self) -> Tuple[Any, float]:
+        """
+        Wählt automatisch das beste Pose-Modell nach Kamera-Typ:
+          - Reolink Live (Nahbereich): `yolo11n_pose_480.onnx` (6,7 ms -> 24 Hz Arme/Hände!)
+          - Weitwinkel / Marktplatz-Video: `augustus_m3_pose_960.onnx` (960 px -> 20–25 Skelette + liegende Personen!)
+        """
+        is_live_cam = isinstance(self.sensor, RtspCameraSensor)
+        if is_live_cam:
+            if not self._fast_pose_loaded:
+                self._fast_pose_loaded = True
+                fast_p = Path("local_llm/models/augustus_pose/yolo11n_pose_480.onnx")
+                if fast_p.exists():
+                    try:
+                        from situational_pose import SituationalPoseAnalyzer
 
-                    fp = SituationalPoseAnalyzer(conf_thresh=0.25, model_path=fast_p)
-                    if fp.available:
-                        self._fast_pose = fp
-                except Exception:
-                    self._fast_pose = None
-        return self._fast_pose
+                        fp = SituationalPoseAnalyzer(conf_thresh=0.22, model_path=fast_p)
+                        if fp.available:
+                            self._fast_pose = fp
+                    except Exception:
+                        self._fast_pose = None
+            return self._fast_pose, 0.22
+        if not self._wide_pose_loaded:
+            self._wide_pose_loaded = True
+            try:
+                from situational_pose import SituationalPoseAnalyzer
+
+                wp = SituationalPoseAnalyzer(conf_thresh=0.16)
+                if wp.available:
+                    self._wide_pose = wp
+            except Exception:
+                self._wide_pose = None
+        return self._wide_pose, 0.16
 
     def ptz_command(self, op: str, speed: int = 24, duration_s: float = 0.35) -> Dict[str, Any]:
         """Sendet einen PTZ-Steuerbefehl (Left/Right/Up/Down/ZoomInc/ZoomDec/Stop) über Reolink HTTP-API (Port 80)."""
@@ -497,10 +516,10 @@ class AugustusV2Runtime:
         now_lp = time.monotonic()
         live_skels: List[Dict[str, Any]] = []
         if show_skels:
-            fp = self._get_fast_pose()
+            fp, p_conf = self._get_active_pose_model()
             if fp is not None:
                 try:
-                    res_fp = fp.analyze_roi(disp, roi_norm=(0.0, 0.0, 1.0, 1.0), conf_thresh=0.25)
+                    res_fp = fp.analyze_roi(disp, roi_norm=(0.0, 0.0, 1.0, 1.0), conf_thresh=p_conf)
                     live_skels = res_fp.get("skeletons") or []
                 except Exception:
                     live_skels = []
@@ -829,7 +848,7 @@ V2_DASHBOARD_HTML = """<!doctype html>
         <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">POINTCLOUD: AN</button>
         <button class="btn active" id="btnDbgIds" onclick="toggleOpt('debug_ids')">TRACK-IDS: AN</button>
         <button class="btn active" id="btnPose" onclick="toggleOpt('pose_check')">SKELETTE 24HZ: AN</button>
-        <button class="btn active" id="btnCoup" onclick="toggleOpt('coupled_only')">1:1 SKELETT-PFLICHT: AN</button>
+        <button class="btn" id="btnCoup" onclick="toggleOpt('coupled_only')">1:1 SKELETT-PFLICHT: AUS</button>
       </div>
       <span id="topStatus">INITIALISIERE...</span>
     </div>
