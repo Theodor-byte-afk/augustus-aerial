@@ -199,6 +199,7 @@ class AugustusV2Runtime:
             self._proposals.clear()
         self.spatial.laser_calibrator.reset()
         self.spatial._tracks.clear()
+        self.spatial._track_skeletons.clear()
         self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label=f"sim:{sim.scenario}")
         self.spatial.map3d.apply_ai_reconstructed_blocks(sim.static_blocks, meta={"source": f"jupedsim:{sim.scenario}"})
@@ -213,6 +214,7 @@ class AugustusV2Runtime:
             self._proposals.clear()
         self.spatial.laser_calibrator.reset()
         self.spatial._tracks.clear()
+        self.spatial._track_skeletons.clear()
         self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label="live_video")
         self.situation.physics.reset()
@@ -239,6 +241,7 @@ class AugustusV2Runtime:
                 pass
         self.spatial.laser_calibrator.reset()
         self.spatial._tracks.clear()
+        self.spatial._track_skeletons.clear()
         self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label=f"video:{vp.stem}")
         if static_blocks:
@@ -372,13 +375,15 @@ class AugustusV2Runtime:
                 cv2.rectangle(disp, (x1, ty - 15), (min(dw - 2, x1 + len(lbl_v) * 7 + 10), ty + 3), (11, 15, 20), -1)
                 cv2.putText(disp, lbl_v, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col_v, 1, cv2.LINE_AA)
 
-        # 4) Situatives Skelett NUR wenn manuell/bei Notfall-Verdacht aktiv (kein abgeschnittenes PTZ-Label!)
-        if pf is not None and pf.pose_result and pf.pose_result.get("active"):
-            from situational_pose import SituationalPoseAnalyzer
-            SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
-
-        # 5) Live-3D-Pointcloud-Punkte (immer sauber sichtbar, per POINTCLOUD schaltbar) — ID-Nummern nur im DEBUG-IDS-Modus!
-        if pc_on and sp is not None:
+        # 4) Einheitliche Schleife über sp.persons: Punkt #k immer; Skelett #k nur wenn has_skeleton & SKELETTE AN; Label #k nur im DEBUG-IDS!
+        _SKELETON_EDGES = (
+            (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
+            (5, 11), (6, 12), (11, 12),
+            (11, 13), (13, 15), (12, 14), (14, 16),
+            (0, 5), (0, 6),
+        )
+        show_skels = bool(self.pose_check_enabled)
+        if (pc_on or show_skels) and sp is not None:
             placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
                 if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
@@ -386,14 +391,39 @@ class AugustusV2Runtime:
                 px = int(round(p.u_norm * dw))
                 py = int(round(p.v_norm * dh))
                 spd = (p.vx_ms ** 2 + p.vy_ms ** 2) ** 0.5
-                col = (145, 175, 110) if p.state == "coasting" else ((80, 255, 130) if spd >= 0.40 else (232, 213, 63))
-                cv2.circle(disp, (px, py), 2, col, -1, cv2.LINE_AA)
+                if p.posture == "lying":
+                    col = (70, 80, 248)
+                elif p.state == "coasting":
+                    col = (145, 175, 110)
+                else:
+                    col = (80, 255, 130) if spd >= 0.40 else (232, 213, 63)
+
+                # Skelett #k (Keypoints nur aus Projector-RAM!)
+                if show_skels and p.has_skeleton:
+                    sk_rec = self.spatial.get_track_skeleton(p.track_id)
+                    kpts = (sk_rec or {}).get("kpts_norm") or []
+                    if len(kpts) >= 17:
+                        sk_col = (70, 80, 248) if p.posture == "lying" else col
+                        for a_i, b_i in _SKELETON_EDGES:
+                            if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
+                                p1 = (int(round(float(kpts[a_i][0]) * dw)), int(round(float(kpts[a_i][1]) * dh)))
+                                p2 = (int(round(float(kpts[b_i][0]) * dw)), int(round(float(kpts[b_i][1]) * dh)))
+                                cv2.line(disp, p1, p2, sk_col, 2, cv2.LINE_AA)
+                        for kp in kpts:
+                            if float(kp[2]) >= 0.25:
+                                cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 2, sk_col, -1, cv2.LINE_AA)
+
+                # Punkt #k immer (wenn Pointcloud aktiv)
+                if pc_on:
+                    cv2.circle(disp, (px, py), 3 if (show_skels and p.has_skeleton) else 2, col, -1, cv2.LINE_AA)
+
+                # Gemeinsames Label #k (für Punkt & Skelett) nur im DEBUG-IDS-Modus
                 if dbg_ids and all(abs(px - lx0) > 28 or abs(py - ly0) > 13 for lx0, ly0 in placed_lbls):
                     placed_lbls.append((px, py))
-                    id_txt = str(p.track_id)
-                    lx, ly = min(dw - 26, px + 4), max(56, py - 3)
-                    cv2.putText(disp, id_txt, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (8, 10, 14), 1, cv2.LINE_AA)
-                    cv2.putText(disp, id_txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.34, col, 1, cv2.LINE_AA)
+                    id_txt = f"#{p.track_id}"
+                    lx, ly = min(dw - 30, px + 4), max(56, py - 3)
+                    cv2.putText(disp, id_txt, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (8, 10, 14), 1, cv2.LINE_AA)
+                    cv2.putText(disp, id_txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.35, col, 1, cv2.LINE_AA)
 
         # 5b) Abstandslaser-Messpunkte (LRF) dezent im Live-Bild markieren
         if self._laser_meta:
@@ -619,7 +649,7 @@ V2_DASHBOARD_HTML = """<!doctype html>
         <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
         <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">POINTCLOUD: AN</button>
         <button class="btn" id="btnDbgIds" onclick="toggleOpt('debug_ids')">DEBUG-IDS: AUS</button>
-        <button class="btn" id="btnPose" onclick="toggleOpt('pose_check')">PTZ-POSE: AUS</button>
+        <button class="btn" id="btnPose" onclick="toggleOpt('pose_check')">SKELETTE ANZEIGEN: AUS</button>
       </div>
       <span id="topStatus">INITIALISIERE...</span>
     </div>
@@ -876,7 +906,7 @@ async function toggleOpt(key){
   const bPo = document.getElementById('btnPose');
   if(bPc){ bPc.textContent = 'POINTCLOUD: ' + (d.pointcloud ? 'AN' : 'AUS'); bPc.classList.toggle('active', !!d.pointcloud); }
   if(bId){ bId.textContent = 'DEBUG-IDS: ' + (d.debug_ids ? 'AN' : 'AUS'); bId.classList.toggle('active', !!d.debug_ids); }
-  if(bPo){ bPo.textContent = 'PTZ-POSE: ' + (d.pose_check ? 'AN' : 'AUS'); bPo.classList.toggle('active', !!d.pose_check); }
+  if(bPo){ bPo.textContent = 'SKELETTE ANZEIGEN: ' + (d.pose_check ? 'AN' : 'AUS'); bPo.classList.toggle('active', !!d.pose_check); }
 }
 async function injectLaser(){
   await fetch('/api/v2/laser', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({points:[{u_norm:0.5,v_norm:0.65,distance_m:22.0,quality:1.0}]})});
