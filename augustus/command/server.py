@@ -586,25 +586,27 @@ class AugustusV2Runtime:
 
             # Zeichne jedes 1:1 gekoppelte Paar: Skelett #k + Kopf-Punkt #k + feste Nummer #k!
             for tid, tr in self._live_pose_tracks.items():
-                if (now_lp - float(tr["ts"])) > 0.35:
+                if (now_lp - float(tr["ts"])) > 0.45:
                     continue
                 kpts = tr["kpts"]
-                sk_col = (70, 80, 248) if tr["posture"] == "lying" else (80, 255, 175)
+                is_med = tr["posture"] in ("lying", "slumped", "helper_circle")
+                sk_col = (70, 80, 248) if tr["posture"] == "lying" else ((40, 175, 250) if is_med else (80, 255, 175))
                 for a_i, b_i in _SKELETON_EDGES:
                     if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
                         p1 = (int(round(float(kpts[a_i][0]) * dw)), int(round(float(kpts[a_i][1]) * dh)))
                         p2 = (int(round(float(kpts[b_i][0]) * dw)), int(round(float(kpts[b_i][1]) * dh)))
-                        cv2.line(disp, p1, p2, sk_col, 2, cv2.LINE_AA)
+                        cv2.line(disp, p1, p2, sk_col, 3 if is_med else 2, cv2.LINE_AA)
                 for kp in kpts:
                     if float(kp[2]) >= 0.25:
                         cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 3, sk_col, -1, cv2.LINE_AA)
                 hx_px, hy_px = int(round(float(tr["u"]) * dw)), int(round(float(tr["v"]) * dh))
-                cv2.circle(disp, (hx_px, hy_px), 5, (63, 213, 232), -1, cv2.LINE_AA)
-                if dbg_ids:
-                    lbl_s = f"#{tid}"
-                    lx, ly = min(dw - 34, hx_px + 7), max(56, hy_px - 5)
-                    cv2.putText(disp, lbl_s, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (8, 10, 14), 2, cv2.LINE_AA)
-                    cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (63, 213, 232), 1, cv2.LINE_AA)
+                cv2.circle(disp, (hx_px, hy_px), 5, sk_col if is_med else (63, 213, 232), -1, cv2.LINE_AA)
+                if dbg_ids or is_med:
+                    tag_m = " LIEGEND!" if tr["posture"] == "lying" else (" NOTFALL/HELFER" if is_med else "")
+                    lbl_s = f"#{tid}{tag_m}"
+                    lx, ly = min(dw - 130, hx_px + 7), max(56, hy_px - 5)
+                    cv2.putText(disp, lbl_s, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (8, 10, 14), 2, cv2.LINE_AA)
+                    cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.50, sk_col if is_med else (63, 213, 232), 1, cv2.LINE_AA)
 
         # Weitere reine Kopfpunkte mit 24-FPS-Zwischenbild-Extrapolation (gleiten flüssig zwischen KI-Ticks!)
         if pc_on and (not coupled_only) and sp is not None:
