@@ -192,10 +192,16 @@ class PerceptionPipeline:
             for ux, vy, conf in self._p2pnet.predict_heads(hd_bgr):
                 heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source="p2pnet"))
 
-        # M3 Pose: 1 schneller Haupt-ROI (~55 ms statt 164 ms bei 3 ROIs!) jeden Tick bei aktivem Skelett-Check
-        if self._pose_m3 is not None and (run_pose_roi is not None or pose_trigger):
-            roi = run_pose_roi if run_pose_roi is not None else (0.04, 0.34, 0.96, 1.0)
-            self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=roi, conf_thresh=0.18)
+        # M3 Pose: 2-ROI-Scan (Übersicht + 2x-Zoom auf Platzmitte) alle 2 Ticks für zuverlässige Erkennung liegender Personen!
+        if self._pose_m3 is not None and (run_pose_roi is not None or (pose_trigger and self._frame_idx % 2 == 1)):
+            if run_pose_roi is not None:
+                self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=run_pose_roi, conf_thresh=0.15)
+            else:
+                rois = [
+                    (0.02, 0.34, 0.98, 1.0),
+                    (0.24, 0.32, 0.76, 0.66),
+                ]
+                self._last_pose = self._pose_m3.analyze_multi_roi(hd_bgr, rois_norm=rois, conf_thresh=0.15)
         elif not pose_trigger and run_pose_roi is None:
             self._last_pose = {}
 
