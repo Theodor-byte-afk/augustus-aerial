@@ -1,52 +1,36 @@
-# MasterPi Setup – Meilenstein 1: Hardware & Brücke
+# Augustus Aerial v2 – Edge-Lagebild für Sicherheitsdienste
 
-Dieses Setup bildet die Grundlage für die Steuerung des **Hiwonder MasterPi** vom PC aus inklusive **Watchdog** und **320x240 MJPEG-Stream**.
+Lokale Edge-KI-Plattform für die Sicherheit von Menschenmengen bei Großveranstaltungen
+(Weihnachtsmärkte, Festivals, Stadien). Kameras (fest, PTZ, Mast oder optional eine Drohne)
+und Laser-Entfernungsmesser erzeugen ein metrisches 3D-Lagebild mit Live-Heatmap,
+Crowd-Physik und regelbasierten Warnvorschlägen für den Leitstand.
 
-## Dateien
-- `pi_server.py` – Läuft auf dem Raspberry Pi (Kamera-Stream, Mecanum-Räder, Greifarm, Watchdog).
-- `main.py` – Läuft auf dem PC (Live-Stream im `FrameBuffer`, Tastatursteuerung, HUD).
-- `requirements_pi.txt` / `requirements_pc.txt` – Python-Abhängigkeiten.
+- **100 % lokal auf der Edge-Box:** keine dauerhafte Bildspeicherung, keine Gesichtserkennung.
+- **Nachvollziehbare Regeln:** Alarme entstehen aus festen Schwellwerten (Dichte, Helbing-Druck,
+  Divergenz, liegende Person) – **der Mensch im Leitstand entscheidet immer.**
+- **6-Schichten-Architektur:** siehe [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md).
 
-## 1. Schnelltest lokal auf dem PC (Simulations-/Mock-Modus)
-`pi_server.py` erkennt automatisch, wenn kein `HiwonderSDK` (oder keine Kamera) vorhanden ist, und startet im Mock-Modus mit Testbild.
+## Schnellstart (v2 Leitstand)
 
-```bash
-pip install -r requirements_pc.txt -r requirements_pi.txt
+```powershell
+python run_v2.py --port 8081
 ```
 
-Terminal 1 (Server):
-```bash
-python pi_server.py
+Anschließend im Browser öffnen: `http://127.0.0.1:8081/`
+
+- **Live-Feed & Heatmap:** entkoppelter 20+-FPS-Stream mit asynchroner 4K-/HD-KI-Pipeline
+- **3D-Karte:** metrische 3D-Punktwolke, Crowd-Dichtezellen und orientierte 3D-Strukturen
+- **Laser-Kalibrierung:** `POST /api/v2/laser` mit `(u_norm, v_norm, distance_m)`
+- **Audit-Log:** anonyme JSONL-Protokollierung in `logs/v2_audit.jsonl`
+
+## Tests
+
+```powershell
+python -m pytest tests/test_v2_pipeline.py tests/test_prio1_map3d_multicam.py tests/test_prio2_crowd_physics_privacy.py -q
 ```
 
-Terminal 2 (PC-Client):
-```bash
-python main.py --url http://127.0.0.1:5000
-```
+## Git-Struktur
 
-## 2. Betrieb auf dem MasterPi
-1. `pi_server.py` und `requirements_pi.txt` auf den Raspberry Pi kopieren.
-2. Auf dem Pi starten:
-   ```bash
-   pip install -r requirements_pi.txt
-   python3 pi_server.py --port 5000
-   ```
-3. Auf dem PC starten (IP des Raspberry Pi eintragen):
-   ```bash
-   python main.py --url http://<PI-IP>:5000
-   ```
-
-## Steuerung (PC)
-| Taste | Funktion |
-| :--- | :--- |
-| `W` / `S` | Vorwärts / Rückwärts |
-| `A` / `D` | Seitwärts Links / Rechts (Mecanum) |
-| `Q` / `E` | Drehen Links / Rechts |
-| `Leertaste` | Sofort-Stopp |
-| `O` / `C` | Greifer öffnen / schließen |
-| `I` / `K` | Arm-Pitch hoch / runter |
-| `J` / `L` | Arm-Basis links / rechts |
-| `H` | Arm in Grundstellung (Home) |
-| `ESC` | Beenden (sendet automatisch Stopp) |
-
-> **Watchdog:** Wenn länger als `0.6 Sekunden` kein Fahrbefehl mehr ankommt, stoppt `pi_server.py` die Motoren automatisch.
+- `v2`: aktuelle 6-Schichten-Architektur (`augustus/`)
+- `legacy-drohne`: archivierte autonome Drohnensteuerung, AirSim/CARLA-Bridges & Flug-Skills
+- `agent/wahrnehmung`, `agent/lagebild`, `agent/plattform`: Worktrees der drei Entwicklungsbereiche (siehe [AGENTS.md](AGENTS.md))

@@ -218,32 +218,53 @@ V2_DASHBOARD_HTML = """<!doctype html>
 <html lang="de"><head><meta charset="utf-8"/>
 <title>Augustus Aerial v2 — Leitstand</title>
 <style>
-  body { margin:0; background:#0b0f14; color:#e8edf2; font-family:system-ui,sans-serif; display:grid; grid-template-columns:1fr 360px; height:100vh; }
-  .main { display:flex; flex-direction:column; border-right:1px solid #1a222c; }
-  .bar { padding:10px 16px; background:#111720; border-bottom:1px solid #1a222c; display:flex; justify-content:space-between; align-items:center; font-family:monospace; font-size:13px; }
+  body { margin:0; background:#0b0f14; color:#e8edf2; font-family:system-ui,sans-serif; display:grid; grid-template-columns:1fr 370px; height:100vh; overflow:hidden; }
+  .main { display:flex; flex-direction:column; border-right:1px solid #1a222c; min-width:0; }
+  .bar { padding:9px 14px; background:#111720; border-bottom:1px solid #1a222c; display:flex; justify-content:space-between; align-items:center; gap:10px; font-family:monospace; font-size:12.5px; }
   .cyan { color:#3fd5e8; }
-  .video-wrap { flex:1; display:flex; align-items:center; justify-content:center; background:#070a0e; overflow:hidden; }
-  .video-wrap img { max-width:100%; max-height:100%; object-fit:contain; }
+  .tabs { display:flex; gap:6px; }
+  .view { flex:1; display:none; align-items:center; justify-content:center; background:#070a0e; overflow:hidden; position:relative; }
+  .view.active { display:flex; }
+  .view img { max-width:100%; max-height:100%; object-fit:contain; }
+  #map3dCanvas { width:100%; height:100%; display:block; cursor:grab; }
+  .hud3d { position:absolute; top:10px; left:12px; font-family:monospace; font-size:11.5px; background:rgba(11,15,20,0.82); border:1px solid #223040; padding:5px 9px; border-radius:4px; color:#3fd5e8; }
   .side { padding:14px; overflow-y:auto; background:#0f141c; display:flex; flex-direction:column; gap:12px; }
   .card { background:#151c26; border:1px solid #222d3a; border-radius:6px; padding:12px; }
-  .card h3 { margin:0 0 8px 0; font-size:12px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
-  .kv { font-family:monospace; font-size:13px; line-height:1.6; }
-  .btn { background:#1a222c; color:#e8edf2; border:1px solid #2b3847; padding:6px 10px; border-radius:4px; cursor:pointer; font-family:monospace; font-size:12px; }
-  .btn:hover { border-color:#3fd5e8; color:#3fd5e8; }
+  .card h3 { margin:0 0 8px 0; font-size:11.5px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
+  .kv { font-family:monospace; font-size:12.5px; line-height:1.6; }
+  .btn { background:#1a222c; color:#e8edf2; border:1px solid #2b3847; padding:5px 10px; border-radius:4px; cursor:pointer; font-family:monospace; font-size:11.5px; }
+  .btn:hover, .btn.active { border-color:#3fd5e8; color:#3fd5e8; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
   .prop { border-left:3px solid #f59e0b; padding-left:8px; margin-bottom:8px; }
   .prop.critical { border-left-color:#f87171; }
 </style></head><body>
   <div class="main">
     <div class="bar">
-      <span><strong class="cyan">AUGUSTUS AERIAL v2</strong> · EDGE-LAGEBILD</span>
+      <div class="tabs">
+        <strong class="cyan" style="margin-right:8px;">AUGUSTUS v2</strong>
+        <button class="btn active" id="tabLive" onclick="setView('live')">LIVE-FEED &amp; HEATMAP</button>
+        <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
+      </div>
       <span id="topStatus">INITIALISIERE...</span>
     </div>
-    <div class="video-wrap"><img src="/api/v2/stream" alt="Live-Lagebild"/></div>
+    <div class="view active" id="viewLive"><img src="/api/v2/stream" alt="Live-Lagebild"/></div>
+    <div class="view" id="view3d">
+      <canvas id="map3dCanvas"></canvas>
+      <div class="hud3d" id="hud3d">3D-KARTE LAEDT...</div>
+    </div>
   </div>
   <div class="side">
     <div class="card">
       <h3>Lage-Kennzahlen (Schicht 4)</h3>
       <div class="kv" id="metricsBox">Lädt...</div>
+    </div>
+    <div class="card">
+      <h3>Sensorik &amp; Laser-Eichung (Schicht 1 &amp; 3)</h3>
+      <div class="kv" id="calibBox">Quelle: Bodenebene / Standard</div>
+      <div class="row">
+        <button class="btn" onclick="injectLaser()">LASER-EICHUNG (22m)</button>
+        <button class="btn" onclick="clearLaser()">LASER RESET</button>
+      </div>
     </div>
     <div class="card">
       <h3>Regel-Vorschläge (Mensch entscheidet)</h3>
@@ -256,6 +277,108 @@ V2_DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
 <script>
+let activeView = 'live';
+const m3 = { yaw:-0.55, pitch:0.72, zoom:8.5, panE:0, panN:16, drag:false, lx:0, ly:0, data:null };
+
+function setView(v){
+  activeView = v;
+  document.getElementById('viewLive').classList.toggle('active', v === 'live');
+  document.getElementById('view3d').classList.toggle('active', v === 'map3d');
+  document.getElementById('tabLive').classList.toggle('active', v === 'live');
+  document.getElementById('tab3d').classList.toggle('active', v === 'map3d');
+  if(v === 'map3d'){ resize3d(); poll3d(); }
+}
+
+function resize3d(){
+  const c = document.getElementById('map3dCanvas');
+  if(!c) return;
+  const r = c.parentElement.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  c.width = Math.max(300, Math.floor(r.width * dpr));
+  c.height = Math.max(240, Math.floor(r.height * dpr));
+  render3d();
+}
+window.addEventListener('resize', () => { if(activeView === 'map3d') resize3d(); });
+
+const cv = document.getElementById('map3dCanvas');
+cv.addEventListener('mousedown', e => { m3.drag = true; m3.lx = e.clientX; m3.ly = e.clientY; });
+window.addEventListener('mouseup', () => { m3.drag = false; });
+window.addEventListener('mousemove', e => {
+  if(!m3.drag || activeView !== 'map3d') return;
+  m3.yaw += (e.clientX - m3.lx) * 0.008;
+  m3.pitch = Math.max(0.25, Math.min(1.52, m3.pitch + (e.clientY - m3.ly) * 0.006));
+  m3.lx = e.clientX; m3.ly = e.clientY;
+  render3d();
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  m3.zoom = Math.max(3.0, Math.min(28.0, m3.zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+  render3d();
+}, { passive:false });
+
+function proj(e, n, z, cx, cy, sc){
+  const rx = e - m3.panE, ry = n - m3.panN;
+  const cY = Math.cos(m3.yaw), sY = Math.sin(m3.yaw);
+  const x1 = rx*cY - ry*sY, y1 = rx*sY + ry*cY;
+  const cP = Math.cos(m3.pitch), sP = Math.sin(m3.pitch);
+  return { x: cx + x1*sc, y: cy - (y1*sP + z*cP)*sc, d: -y1*cP + z*sP };
+}
+
+function drawBox(ctx, e, n, z0, w, l, h, topC, sideC, strokeC, cx, cy, sc, yawDeg=0){
+  const hw = w/2, hl = l/2, rad = (yawDeg||0)*Math.PI/180, cR = Math.cos(rad), sR = Math.sin(rad);
+  const rot = (lx, ly) => [e + lx*cR - ly*sR, n + lx*sR + ly*cR];
+  const pts2 = [rot(-hw,-hl), rot(hw,-hl), rot(hw,hl), rot(-hw,hl)];
+  const b = pts2.map(p => proj(p[0], p[1], z0, cx, cy, sc));
+  const t = pts2.map(p => proj(p[0], p[1], z0+h, cx, cy, sc));
+  const faces = [
+    {pts:[b[0],b[1],t[1],t[0]], col:sideC}, {pts:[b[1],b[2],t[2],t[1]], col:sideC},
+    {pts:[b[2],b[3],t[3],t[2]], col:sideC}, {pts:[b[3],b[0],t[0],t[3]], col:sideC},
+    {pts:[t[0],t[1],t[2],t[3]], col:topC},
+  ];
+  for(const f of faces){
+    ctx.beginPath(); ctx.moveTo(f.pts[0].x, f.pts[0].y);
+    for(let i=1;i<4;i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
+    ctx.closePath(); ctx.fillStyle = f.col; ctx.fill();
+    if(strokeC){ ctx.strokeStyle = strokeC; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+}
+
+function render3d(){
+  const c = document.getElementById('map3dCanvas');
+  if(!c || !m3.data) return;
+  const ctx = c.getContext('2d'), W = c.width, H = c.height;
+  const cx = W/2, cy = H*0.58, sc = m3.zoom * (Math.min(W, H)/520);
+  ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(63,213,232,0.08)'; ctx.lineWidth = 1;
+  for(let g=-30; g<=60; g+=5){
+    let a = proj(g,-10,0,cx,cy,sc), b = proj(g,60,0,cx,cy,sc);
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+    a = proj(-30,g,0,cx,cy,sc); b = proj(30,g,0,cx,cy,sc);
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+  }
+  const cs = m3.data.cs || 2.0;
+  for(const row of (m3.data.D?.c || [])){
+    const [ix, iy, dens] = row;
+    const col = dens >= 4.0 ? 'rgba(248,113,113,0.82)' : dens >= 2.5 ? 'rgba(251,191,36,0.78)' : 'rgba(63,213,232,0.65)';
+    drawBox(ctx, (ix+0.5)*cs, (iy+0.5)*cs, 0.05, cs*0.86, cs*0.86, Math.min(4.8, 0.25+dens*0.7), col, col, 'rgba(11,15,20,0.4)', cx, cy, sc);
+  }
+  for(const pt of (m3.data.D?.p || [])){
+    const p = proj(pt[2], pt[3], pt[4], cx, cy, sc);
+    ctx.fillStyle = '#3fd5e8'; ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+async function poll3d(){
+  if(activeView !== 'map3d') return;
+  try{
+    const r = await fetch('/api/v2/map3d');
+    m3.data = await r.json();
+    const st = m3.data.stats || {};
+    document.getElementById('hud3d').textContent = `3D-KARTE · ${st.cells||0} ZELLEN · ${st.points||0} PUNKTE · MAX ${st.max_density_pm2||0}/m2`;
+    render3d();
+  }catch(e){}
+}
+
 async function poll(){
   try{
     const r = await fetch('/api/v2/situation');
@@ -265,19 +388,29 @@ async function poll(){
       `Personen: ${s.person_count} (${s.moving_count} bewegt)<br>`+
       `Max. Dichte: ${s.max_density_pm2} Pers./m²<br>`+
       `Helbing-Druck: ${s.helbing_pressure}<br>`+
-      `Divergenz: ${s.divergence}<br>`+
-      `Tiefen-Eichung: ${s.depth_calib_source}`;
+      `Divergenz: ${s.divergence}`;
+    document.getElementById('calibBox').textContent = `Tiefen-Eichung: ${String(s.depth_calib_source||'default').toUpperCase()}`;
     const pb = document.getElementById('proposalsBox');
     if(!s.proposals || !s.proposals.length){ pb.textContent = 'Keine offenen Vorschläge.'; }
     else {
       pb.innerHTML = s.proposals.map(p => `
         <div class="prop ${p.severity}">
           <strong>${p.title}</strong> (${p.status})<br>${p.reason}<br>
-          <button class="btn" onclick="decide('${p.id}','approved')">Freigeben</button>
-          <button class="btn" onclick="decide('${p.id}','dismissed')">Verwerfen</button>
+          <div class="row">
+            <button class="btn" onclick="decide('${p.id}','approved')">Freigeben</button>
+            <button class="btn" onclick="decide('${p.id}','dismissed')">Verwerfen</button>
+          </div>
         </div>`).join('');
     }
   }catch(e){}
+}
+async function injectLaser(){
+  await fetch('/api/v2/laser', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({points:[{u_norm:0.5,v_norm:0.65,distance_m:22.0,quality:1.0}]})});
+  poll();
+}
+async function clearLaser(){
+  await fetch('/api/v2/laser', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({points:[]})});
+  poll();
 }
 async function decide(id, d){
   await fetch('/api/v2/proposals/'+id+'/decide', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({decision:d})});
@@ -288,7 +421,7 @@ async function loadBriefing(){
   const b = await r.json();
   document.getElementById('briefingBox').textContent = b.summary_de;
 }
-setInterval(poll, 1000); poll();
+setInterval(() => { poll(); poll3d(); }, 1000); poll();
 </script></body></html>"""
 
 
