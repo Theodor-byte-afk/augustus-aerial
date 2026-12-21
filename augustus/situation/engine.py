@@ -104,7 +104,7 @@ class SituationEngine:
         hs_zone = self._zone_name_from_enu(hotspot_enu[0], hotspot_enu[1])
         cal_hint = "" if is_cal else " [unkalibriert]"
 
-        # 3a) Fahrzeug in / direkt neben Fußgängerzone (eigene, klare Warnung!)
+        # 3a) Fahrzeug in / direkt neben Fußgängerzone — klare Unterscheidung STEHEND (Hinweis) vs. FAHREND (Kritisch)!
         ped_vehicles = []
         for v in spatial.vehicles:
             cls_v = str(v.get("cls") or "").lower()
@@ -112,25 +112,42 @@ class SituationEngine:
                 continue
             venu = v.get("enu_m") or [0.0, 15.0]
             ve, vn = float(venu[0]), float(venu[1])
-            # Prüfe ob in Fußgängerzone (|E| <= 12m, N in [5..33]m) ODER < 9m neben >= 5 Personen
             near_p = sum(1 for p in spatial.persons if math.hypot(p.e_m - ve, p.n_m - vn) <= 9.0)
             in_ped_zone = (abs(ve) <= 12.0 and 5.0 <= vn <= 33.5) or (near_p >= 5)
             if in_ped_zone:
-                ped_vehicles.append((v, ve, vn, near_p))
+                spd_v = float(v.get("speed_ms", 0.0))
+                is_mov = bool(v.get("is_moving", spd_v >= 0.45))
+                ped_vehicles.append((v, ve, vn, near_p, spd_v, is_mov))
 
-        if ped_vehicles:
-            risk = "KRITISCH"
-            v0, ve0, vn0, near_p0 = ped_vehicles[0]
-            ak = "R_VEHICLE_IN_PEDESTRIAN_ZONE"
-            active_keys.add(ak)
-            since_s = round(self._track_alert_duration(ak, ts_w), 1)
-            vzone = self._zone_name_from_enu(ve0, vn0)
+        # Fahrende Fahrzeuge zuerst priorisieren
+        ped_vehicles.sort(key=lambda x: (not x[5], -x[4], -x[3]))
+        for v0, ve0, vn0, near_p0, spd_v0, is_mov0 in ped_vehicles[:2]:
             vcls = str(v0.get("cls") or "Fahrzeug").upper()
             vid = str(v0.get("track_id") or "V1")
+            vzone = self._zone_name_from_enu(ve0, vn0)
+            ak = "R_VEHICLE_MOVING_CROWD" if is_mov0 else "R_VEHICLE_IN_PEDESTRIAN_ZONE"
+            ev_key = f"{ak}:{vid}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
+            if is_mov0:
+                risk = "KRITISCH"
+                sev = "critical"
+                title_v = f"FAHRENDES Fahrzeug Richtung Menge ({vcls} #{vid})"
+                what_v = f"FAHRENDES FAHRZEUG ({vcls} #{vid}, {spd_v0*3.6:.0f} km/h)"
+                reason_v = f"{vcls} (#{vid}) bewegt sich mit {spd_v0*3.6:.0f} km/h in {vzone} ({near_p0} Pers. im 9m-Umkreis), seit {since_s:.0f}s."
+            else:
+                if risk == "NORMAL":
+                    risk = "ERHOEHT"
+                sev = "warn"
+                title_v = f"Stehendes Fahrzeug in Fußgängerzone ({vcls} #{vid})"
+                what_v = f"STEHENDES FAHRZEUG ({vcls} #{vid})"
+                reason_v = f"Stehender {vcls} (#{vid}) in {vzone} ({near_p0} Pers. im 9m-Umkreis), seit {since_s:.0f}s — Zufahrt prüfen."
+
             active_alerts.append({
+                "event_key": ev_key,
                 "rule_id": ak,
-                "severity": "critical",
-                "what": f"FAHRZEUG IN FUSSGAENGERZONE ({vcls} #{vid})",
+                "severity": sev,
+                "what": what_v,
                 "where": vzone,
                 "since_s": since_s,
                 "bbox_norm": v0.get("bbox_norm"),
@@ -138,13 +155,14 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=self._new_proposal_id(),
+                    proposal_id=ev_key,
+                    event_key=ev_key,
                     rule_id=ak,
-                    severity="critical",
-                    title="Fahrzeug in Fußgängerzone",
-                    reason=f"{vcls} (#{vid}) in {vzone} neben Menschenmenge ({near_p0} Pers. im 9m-Umkreis), seit {since_s:.0f}s.",
+                    severity=sev,
+                    title=title_v,
+                    reason=reason_v,
                     enu_m=(ve0, vn0),
-                    metrics={"vehicle_cls": vcls, "near_persons": near_p0, "since_s": since_s},
+                    metrics={"vehicle_cls": vcls, "speed_kmh": round(spd_v0 * 3.6, 1), "is_moving": is_mov0, "near_persons": near_p0, "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
@@ -166,7 +184,8 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=self._new_proposal_id(),
+                    proposal_id=f"{ak}:{hs_zone[:18]}",
+                    event_key=f"{ak}:{hs_zone[:18]}",
                     rule_id=ak,
                     severity="critical",
                     title="Kritische Personendichte",
@@ -183,6 +202,7 @@ class SituationEngine:
             active_keys.add(ak)
             since_s = round(self._track_alert_duration(ak, ts_w), 1)
             active_alerts.append({
+                "event_key": f"{ak}:{hs_zone[:18]}",
                 "rule_id": ak,
                 "severity": "warn",
                 "what": f"ERHOEHTE DICHTE ({max_dens:.1f} Pers./m²{cal_hint})",
@@ -193,7 +213,8 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=self._new_proposal_id(),
+                    proposal_id=f"{ak}:{hs_zone[:18]}",
+                    event_key=f"{ak}:{hs_zone[:18]}",
                     rule_id=ak,
                     severity="warn",
                     title="Erhöhte Personendichte",

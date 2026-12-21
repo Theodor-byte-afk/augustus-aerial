@@ -99,13 +99,28 @@ class SpatialProjector:
         self,
         raw_vehs: List[Dict[str, Any]],
         now_m: float,
+        person_uvs: Optional[List[Tuple[float, float]]] = None,
     ) -> List[Dict[str, Any]]:
-        """Stabiler Objekt-Tracker für Fahrzeuge (IoU-NMS + EMA-Box + Klassen-Voting + 2.5s Coasting)."""
-        # 1) Pro-Frame IoU-NMS über M1 VisDrone + M1b COCO-Detektionen (höchste Konfidenz gewinnt)
+        """Stabiler Objekt-Tracker für Fahrzeuge (Schwelle >=0.50, Größen-/Menschen-Guard, Geschwindigkeit, Coasting)."""
+        # 1) Plausibilitätsprüfung + Pro-Frame IoU-NMS
         raw_vehs.sort(key=lambda x: -float(x["conf"]))
         obs_vehs: List[Dict[str, Any]] = []
+        p_uvs = person_uvs or []
         for v in raw_vehs:
+            if float(v["conf"]) < 0.50:
+                continue
             b = v["bbox"]
+            bw = max(0.0, b[2] - b[0])
+            bh = max(0.0, b[3] - b[1])
+            area = bw * bh
+            # Unrealistisch winzige (<0.2%) oder riesige (>35%) Boxen verwerfen
+            if area < 0.002 or area > 0.35:
+                continue
+            # Menschen-in-Box-Guard: >= 4 Personenköpfe in einer Box -> Menschengruppe, KEIN Lkw/Auto!
+            if p_uvs:
+                inside = sum(1 for pu, pv in p_uvs if b[0] <= pu <= b[2] and b[1] <= pv <= b[3])
+                if inside >= 4:
+                    continue
             if any(self._box_iou(b, o["bbox"]) >= 0.32 for o in obs_vehs):
                 continue
             obs_vehs.append(v)
@@ -133,20 +148,23 @@ class SpatialProjector:
                 vid = vids[ri]
                 ov = obs_vehs[ci]
                 tr = self._veh_tracks[vid]
+                dt = max(0.05, min(1.5, now_m - tr["ts"]))
+                old_e, old_n = tr["enu"]
                 tb = tr["bbox"]
                 ob = ov["bbox"]
+                new_e = 0.58 * old_e + 0.42 * ov["enu"][0]
+                new_n = 0.58 * old_n + 0.42 * ov["enu"][1]
+                inst_spd = math.hypot(new_e - old_e, new_n - old_n) / dt
+                tr["speed_ms"] = 0.70 * float(tr.get("speed_ms", 0.0)) + 0.30 * min(18.0, inst_spd)
                 tr["bbox"] = (
                     0.58 * tb[0] + 0.42 * ob[0],
                     0.58 * tb[1] + 0.42 * ob[1],
                     0.58 * tb[2] + 0.42 * ob[2],
                     0.58 * tb[3] + 0.42 * ob[3],
                 )
-                tr["enu"] = (
-                    0.58 * tr["enu"][0] + 0.42 * ov["enu"][0],
-                    0.58 * tr["enu"][1] + 0.42 * ov["enu"][1],
-                )
+                tr["enu"] = (new_e, new_n)
                 tr["conf"] = max(float(ov["conf"]), 0.7 * float(tr["conf"]) + 0.3 * float(ov["conf"]))
-                tr["votes"][ov["cls"]] = tr["votes"].get(ov["cls"], 0) + (2 if ov["conf"] >= 0.30 else 1)
+                tr["votes"][ov["cls"]] = tr["votes"].get(ov["cls"], 0) + (2 if ov["conf"] >= 0.60 else 1)
                 tr["cls"] = max(tr["votes"].items(), key=lambda kv: kv[1])[0]
                 tr["hits"] += 1
                 tr["ts"] = now_m
@@ -154,7 +172,7 @@ class SpatialProjector:
                 matched_v.add(vid)
                 matched_o.add(ci)
 
-        # Coasting für kurzzeitig verdeckte / unter Schwelle gerutschte Fahrzeuge (kein Flackern!)
+        # Coasting für kurzzeitig verdeckte Fahrzeuge (kein Flackern!)
         expired_v = []
         for vid, tr in self._veh_tracks.items():
             if vid in matched_v:
@@ -165,6 +183,7 @@ class SpatialProjector:
                 expired_v.append(vid)
             else:
                 tr["coasting"] = True
+                tr["speed_ms"] = float(tr.get("speed_ms", 0.0)) * 0.85
         for vid in expired_v:
             del self._veh_tracks[vid]
 
@@ -180,6 +199,7 @@ class SpatialProjector:
                 "cls": ov["cls"],
                 "votes": {ov["cls"]: 1},
                 "conf": float(ov["conf"]),
+                "speed_ms": 0.0,
                 "hits": 1,
                 "ts": now_m,
                 "coasting": False,
@@ -187,14 +207,17 @@ class SpatialProjector:
 
         out: List[Dict[str, Any]] = []
         for vid, tr in self._veh_tracks.items():
-            if tr["hits"] < 2 and tr["conf"] < 0.28:
+            if tr["hits"] < 2 and tr["conf"] < 0.60:
                 continue
+            spd = round(float(tr.get("speed_ms", 0.0)), 2)
             out.append({
                 "track_id": f"V{vid}",
                 "cls": tr["cls"],
                 "enu_m": [round(tr["enu"][0], 2), round(tr["enu"][1], 2)],
                 "bbox_norm": [round(x, 4) for x in tr["bbox"]],
                 "conf": round(float(tr["conf"]), 2),
+                "speed_ms": spd,
+                "is_moving": spd >= 0.45,
                 "hits": int(tr["hits"]),
                 "state": "coasting" if tr["coasting"] else "tracked",
             })
@@ -266,7 +289,8 @@ class SpatialProjector:
                     "enu": pos_v,
                     "conf": float(d.get("conf", 0.25)),
                 })
-        vehicles = self._update_vehicle_tracks(raw_vehs, pframe.ts_mono)
+        person_uvs = [(u, v) for u, v, _ in raw_uv]
+        vehicles = self._update_vehicle_tracks(raw_vehs, pframe.ts_mono, person_uvs=person_uvs)
         for hp in pframe.head_points:
             raw_uv.append((hp.u_norm, hp.v_norm, float(hp.conf)))
 

@@ -48,16 +48,7 @@ class AugustusV2Runtime:
         self.perception = PerceptionPipeline(enable_yolo=enable_ai, enable_heads=enable_ai, enable_pose=enable_ai)
         self.spatial = SpatialProjector(cell_size_m=2.0)
         if self.video_path is not None and self.video_path.stem.startswith("sim_blender_"):
-            sc_init = self.video_path.stem.replace("sim_blender_", "")
-            tj_init = Path(f"dataset/sim_blender/traj_{sc_init}.json")
-            if tj_init.exists():
-                try:
-                    import json as _json
-                    sb = _json.loads(tj_init.read_text(encoding="utf-8")).get("static_blocks")
-                    if sb:
-                        self.spatial.map3d.apply_ai_reconstructed_blocks(sb, meta={"source": f"blender:{self.video_path.stem}"})
-                except Exception:
-                    pass
+            self._apply_blender_sim_defaults(self.video_path)
         self.situation = SituationEngine(cell_size_m=2.0)
         self.bottleneck = BottleneckMonitor()
         self.advisor = SituationAdvisor()
@@ -90,8 +81,62 @@ class AugustusV2Runtime:
         self._last_spatial: Optional[SpatialFrame] = None
         self._last_situation: SituationSnapshot = SituationSnapshot(ts_wall=time.time(), cam_id="cam_main")
         self._proposals: Dict[str, AlertProposal] = {}
+        self._event_log: List[Dict[str, str]] = []
         self._t_disp: Optional[threading.Thread] = None
         self._t_ai: Optional[threading.Thread] = None
+
+    def _apply_blender_sim_defaults(self, vp: Path) -> None:
+        """Lädt für Blender-3D-Szenarien automatisch die 3D-Strukturen + 3 virtuelle Laser-Eichpunkte."""
+        sc = vp.stem.replace("sim_blender_", "")
+        tj = Path(f"dataset/sim_blender/traj_{sc}.json")
+        if tj.exists():
+            try:
+                import json as _json
+                sb = _json.loads(tj.read_text(encoding="utf-8")).get("static_blocks")
+                if sb:
+                    self.spatial.map3d.apply_ai_reconstructed_blocks(sb, meta={"source": f"blender:{vp.stem}"})
+            except Exception:
+                pass
+        if self.sensor is not None:
+            self.sensor.set_laser_points([
+                LaserPoint(u_norm=0.50, v_norm=0.68, distance_m=18.5, quality=1.0),
+                LaserPoint(u_norm=0.36, v_norm=0.55, distance_m=24.0, quality=1.0),
+                LaserPoint(u_norm=0.64, v_norm=0.55, distance_m=24.0, quality=1.0),
+            ])
+
+    def _log_ui_event(self, kind: str, text: str) -> None:
+        rec = {"time": time.strftime("%H:%M:%S"), "kind": kind, "text": text}
+        self._event_log.insert(0, rec)
+        if len(self._event_log) > 30:
+            self._event_log = self._event_log[:30]
+
+    def _merge_proposal_locked(self, prop: AlertProposal) -> None:
+        """Bündelt Vorschläge pro Ereignis-Key (1 Eintrag pro Fahrzeug/Zone, laufend aktualisiert statt Spam)."""
+        key = prop.event_key or prop.proposal_id
+        existing = self._proposals.get(key)
+        if existing is not None:
+            # Verworfenes identisches Ereignis nicht sofort wieder hochspülen
+            if existing.status == "dismissed" and existing.severity == prop.severity:
+                return
+            existing.reason = prop.reason
+            existing.metrics = dict(prop.metrics)
+            existing.enu_m = prop.enu_m
+            existing.ts_wall = prop.ts_wall
+            existing.updated_count += 1
+            if existing.severity != prop.severity and prop.severity == "critical":
+                existing.severity = prop.severity
+                existing.title = prop.title
+                if existing.status == "dismissed":
+                    existing.status = "pending"
+                    self._log_ui_event("ESKALATION", f"{prop.title} — Stufe auf KRITISCH geaendert")
+            return
+        prop.proposal_id = key
+        prop.event_key = key
+        self._proposals[key] = prop
+        self._log_ui_event("VORSCHLAG", f"{prop.title}: {prop.reason}")
+        if len(self._proposals) > 20:
+            oldest = next(iter(self._proposals))
+            self._proposals.pop(oldest, None)
 
     def start_simulation(self, scenario: str = "engpass_stau", use_models: bool = True) -> Dict[str, Any]:
         from augustus.sim.crowd_sim import CrowdSim3D
@@ -149,6 +194,8 @@ class AugustusV2Runtime:
         self.spatial.map3d.clear_all(source_label=f"video:{vp.stem}")
         if static_blocks:
             self.spatial.map3d.apply_ai_reconstructed_blocks(static_blocks, meta={"source": f"blender:{vp.stem}"})
+        if vp.stem.startswith("sim_blender_"):
+            self._apply_blender_sim_defaults(vp)
         self.situation.physics.reset()
         return {"ok": True, "video": str(vp), "name": vp.stem}
 
@@ -227,12 +274,21 @@ class AugustusV2Runtime:
             hm_on = self.heatmap_enabled
             pc_on = self.pointcloud_enabled
             dbg_ids = self.debug_ids_enabled
+            props_snap = list(self._proposals.values())
 
-        # 1) Ruhige Dichte-Heatmap als Hauptebene für den Sicherheitsdienst
+        # 1) Kräftige Dichte-Heatmap + kleine Farblegende für den Sicherheitsdienst
         if hm_on and sp is not None and sp.persons:
             pts_hm = [{"u_norm": p.u_norm, "v_norm": p.v_norm} for p in sp.persons if p.hits >= 2]
             if pts_hm:
-                CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.36)
+                CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.48)
+            # Farblegende unten links
+            cv2.rectangle(disp, (10, dh - 30), (355, dh - 8), (11, 15, 20), -1)
+            cv2.rectangle(disp, (16, dh - 24), (28, dh - 14), (80, 220, 100), -1)
+            cv2.putText(disp, "<2", (32, dh - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (210, 220, 230), 1, cv2.LINE_AA)
+            cv2.rectangle(disp, (56, dh - 24), (68, dh - 14), (40, 210, 245), -1)
+            cv2.putText(disp, "2-4", (72, dh - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (210, 220, 230), 1, cv2.LINE_AA)
+            cv2.rectangle(disp, (104, dh - 24), (116, dh - 14), (60, 75, 245), -1)
+            cv2.putText(disp, ">4 P/m2  (2x2m Raster)", (120, dh - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (210, 220, 230), 1, cv2.LINE_AA)
 
         # 2) Markierte Warnzonen (Hotspot-Zelle + Fahrzeug-Warnzone)
         if sit.hotspot_uv and sit.hotspot_persons >= 4:
@@ -305,15 +361,23 @@ class AugustusV2Runtime:
         cv2.rectangle(disp, (0, 0), (dw, 26), (11, 15, 20), -1)
         cv2.putText(disp, hud, (10, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (232, 237, 242), 1, cv2.LINE_AA)
 
-        # 7) Klares Warnbanner (WO + WAS + SEIT WANN) direkt unter der HUD-Leiste
-        if sit.active_alerts:
-            a0 = sit.active_alerts[0]
-            is_crit = (a0.get("severity") == "critical")
-            bg_a = (28, 22, 115) if is_crit else (20, 65, 115)
-            fg_a = (130, 150, 255) if is_crit else (95, 205, 255)
-            banner = f"ALARM: {a0.get('what', '')}  |  ORT: {a0.get('where', '')}  |  SEIT {float(a0.get('since_s', 0.0)):.0f}s"
-            cv2.rectangle(disp, (0, 26), (dw, 50), bg_a, -1)
-            cv2.putText(disp, banner[:118], (10, 43), cv2.FONT_HERSHEY_SIMPLEX, 0.46, fg_a, 1, cv2.LINE_AA)
+        # 7) 3-stufiges Alarmbanner: GELB = Vorschlag (wartet auf Mensch) -> ROT = erst nach Freigabe!
+        approved_props = [p for p in props_snap if p.status == "approved"]
+        pending_props = [p for p in props_snap if p.status == "pending"]
+        if approved_props:
+            ap = approved_props[-1]
+            banner = f"BESTAETIGTER ALARM: {ap.title}  |  FREIGEGEBEN: {ap.decided_by} ({ap.decided_at}) -> {ap.dispatched_to}"
+            cv2.rectangle(disp, (0, 26), (dw, 50), (28, 22, 130), -1)
+            cv2.putText(disp, banner[:122], (10, 43), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (140, 165, 255), 1, cv2.LINE_AA)
+        elif sit.active_alerts or pending_props:
+            if sit.active_alerts:
+                a0 = sit.active_alerts[0]
+                banner = f"VORSCHLAG (WARTET AUF FREIGABE): {a0.get('what', '')}  |  ORT: {a0.get('where', '')}  |  SEIT {float(a0.get('since_s', 0.0)):.0f}s"
+            else:
+                pp = pending_props[-1]
+                banner = f"VORSCHLAG (WARTET AUF FREIGABE): {pp.title}"
+            cv2.rectangle(disp, (0, 26), (dw, 50), (18, 72, 115), -1)
+            cv2.putText(disp, banner[:122], (10, 43), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (85, 215, 255), 1, cv2.LINE_AA)
         return disp
 
     def _display_loop(self) -> None:
@@ -406,13 +470,11 @@ class AugustusV2Runtime:
                 self._last_situation = sit
                 self._last_bn_decision = bn_dec
                 if bn_prop is not None:
-                    # Aktiven Engpass-Vorschlag sauber aktualisieren (nicht dutzendfach duplizieren)
-                    self._proposals["jev_engpass_aktiv"] = bn_prop
+                    bn_prop.event_key = "jev_engpass_aktiv"
+                    bn_prop.proposal_id = "jev_engpass_aktiv"
+                    self._merge_proposal_locked(bn_prop)
                 for prop in sit.proposals:
-                    self._proposals[prop.proposal_id] = prop
-                    if len(self._proposals) > 30:
-                        oldest = next(iter(self._proposals))
-                        self._proposals.pop(oldest, None)
+                    self._merge_proposal_locked(prop)
 
             ticks += 1
             now = time.monotonic()
@@ -421,7 +483,7 @@ class AugustusV2Runtime:
                 ticks = 0
                 t0 = now
 
-    def decide_proposal(self, proposal_id: str, decision: str) -> Optional[Dict[str, Any]]:
+    def decide_proposal(self, proposal_id: str, decision: str, operator: str = "Leitstand-Operator") -> Optional[Dict[str, Any]]:
         if decision not in ("approved", "dismissed"):
             return None
         with self._lock:
@@ -429,7 +491,14 @@ class AugustusV2Runtime:
             if prop is None:
                 return None
             prop.status = decision
+            prop.decided_by = operator
+            prop.decided_at = time.strftime("%H:%M:%S")
+            prop.dispatched_to = "Einsatzleitung / Sektor-Team" if decision == "approved" else "Verworfen (kein Alarm)"
             out = prop.to_dict()
+            if decision == "approved":
+                self._log_ui_event("FREIGEGEBEN", f"{prop.title} — {prop.decided_by} -> {prop.dispatched_to}")
+            else:
+                self._log_ui_event("VERWORFEN", f"{prop.title} — {prop.decided_by}")
         self.audit.log_event("proposal_decision", {"proposal": out, "decision": decision})
         return out
 
@@ -457,8 +526,20 @@ V2_DASHBOARD_HTML = """<!doctype html>
   .btn { background:#1a222c; color:#e8edf2; border:1px solid #2b3847; padding:4px 9px; border-radius:4px; cursor:pointer; font-family:monospace; font-size:11px; }
   .btn:hover, .btn.active { border-color:#3fd5e8; color:#3fd5e8; }
   .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
-  .prop { border-left:3px solid #f59e0b; padding-left:8px; margin-bottom:8px; }
-  .prop.critical { border-left-color:#f87171; }
+  .prop { border-left:3px solid #f59e0b; padding:6px 8px; margin-bottom:8px; background:#10161f; border-radius:4px; }
+  .prop.approved { border-left-color:#f87171; background:#1c1216; }
+  .prop.dismissed { border-left-color:#475569; opacity:0.65; }
+  .badge { display:inline-block; padding:1px 6px; border-radius:3px; font-size:10px; font-weight:700; letter-spacing:0.05em; }
+  .b-pend { background:#45320c; color:#fbbf24; }
+  .b-appr { background:#4c1518; color:#f87171; }
+  .b-dism { background:#1e293b; color:#94a3b8; }
+  .evlog { height:145px; flex-shrink:0; background:#0d1219; border-top:1px solid #1a222c; padding:8px 12px; overflow-y:auto; font-family:monospace; font-size:11.5px; }
+  .evlog h4 { margin:0 0 5px 0; font-size:10.5px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
+  .evrow { padding:2px 0; border-bottom:1px solid #141c26; color:#cbd5e1; }
+  .sidetabs { display:flex; gap:6px; flex-shrink:0; }
+  .sidetabs .btn { flex:1; text-align:center; padding:6px; font-weight:600; }
+  .sidepane { display:none; flex-direction:column; gap:10px; }
+  .sidepane.active { display:flex; }
 </style></head><body>
   <div class="main">
     <div class="bar">
@@ -477,54 +558,70 @@ V2_DASHBOARD_HTML = """<!doctype html>
       <canvas id="map3dCanvas"></canvas>
       <div class="hud3d" id="hud3d">3D-KARTE LAEDT...</div>
     </div>
+    <div class="evlog">
+      <h4>Ereignis- &amp; Freigabeprotokoll (anonym, lokal)</h4>
+      <div id="evLogBox">System gestartet — warte auf Ereignisse...</div>
+    </div>
   </div>
   <div class="side">
-    <div class="card">
-      <h3>Engpass-Monitor &amp; Jev-Triage (Schicht 4 &amp; 5)</h3>
-      <div class="kv" id="bnBox">Lädt...</div>
+    <div class="sidetabs">
+      <button class="btn active" id="sideTabOps" onclick="setSideTab('ops')">LEITSTAND</button>
+      <button class="btn" id="sideTabDev" onclick="setSideTab('dev')">DEMO / DEV</button>
     </div>
-    <div class="card">
-      <h3>Lage-Kennzahlen (Schicht 4)</h3>
-      <div class="kv" id="metricsBox">Lädt...</div>
-    </div>
-    <div class="card">
-      <h3>Blender 3D-Videos (alle 4 KI-Modelle)</h3>
-      <div class="kv" id="vidBox">Aktiv: Live-Video</div>
-      <div class="row">
-        <button class="btn active" onclick="loadVideo('dataset/test_videos/sim_blender_weihnachtsmarkt_vollbetrieb.mp4')">3D WEIHNACHTSMARKT VOLL</button>
-        <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_engpass_stau.mp4')">3D ENGPASS</button>
-        <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_panik_flucht.mp4')">3D PANIK</button>
-        <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_fahrzeug_zufahrt.mp4')">3D FAHRZEUG</button>
-        <button class="btn" onclick="loadVideo('dataset/test_videos/christmas_market_aerial.mp4')">STRIEZELMARKT</button>
+    <div class="sidepane active" id="paneOps">
+      <div class="card">
+        <h3>Regel-Vorschläge (Mensch entscheidet)</h3>
+        <div id="proposalsBox" class="kv">Keine offenen Vorschläge.</div>
+      </div>
+      <div class="card">
+        <h3>Lage-Ampel (Schicht 4)</h3>
+        <div class="kv" id="metricsBox">Lädt...</div>
+      </div>
+      <div class="card">
+        <h3>Engpass-Monitor &amp; Jev-Triage</h3>
+        <div class="kv" id="bnBox">Lädt...</div>
+      </div>
+      <div class="card">
+        <h3>Assistenz-Briefing (nur beratend)</h3>
+        <div id="briefingBox" class="kv" style="margin-bottom:8px;">—</div>
+        <button class="btn" onclick="loadBriefing()">BRIEFING ERSTELLEN</button>
       </div>
     </div>
-    <div class="card">
-      <h3>3D-Simulation (JuPedSim + GPS + Laser)</h3>
-      <div class="kv" id="simBox">Modus: Live-Video</div>
-      <div class="row">
-        <button class="btn" onclick="startSim('engpass_stau')">ENGPASS-STAU</button>
-        <button class="btn" onclick="startSim('gegenstrom')">GEGENSTROM</button>
-        <button class="btn" onclick="startSim('panik_flucht')">PANIK-FLUCHT</button>
-        <button class="btn" onclick="startSim('normallage')">NORMALLAGE</button>
-        <button class="btn" onclick="stopSim()">LIVE-VIDEO</button>
+    <div class="sidepane" id="paneDev">
+      <div class="card">
+        <h3>Blender 3D-Videos (alle 4 KI-Modelle)</h3>
+        <div class="kv" id="vidBox">Aktiv: Live-Video</div>
+        <div class="row">
+          <button class="btn active" onclick="loadVideo('dataset/test_videos/sim_blender_weihnachtsmarkt_vollbetrieb.mp4')">3D WEIHNACHTSMARKT VOLL</button>
+          <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_engpass_stau.mp4')">3D ENGPASS</button>
+          <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_panik_flucht.mp4')">3D PANIK</button>
+          <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_fahrzeug_zufahrt.mp4')">3D FAHRZEUG</button>
+          <button class="btn" onclick="loadVideo('dataset/test_videos/christmas_market_aerial.mp4')">STRIEZELMARKT</button>
+        </div>
       </div>
-    </div>
-    <div class="card">
-      <h3>Sensorik &amp; Laser-Eichung (Schicht 1 &amp; 3)</h3>
-      <div class="kv" id="calibBox">Quelle: Bodenebene / Standard</div>
-      <div class="row">
-        <button class="btn" onclick="injectLaser()">LASER-EICHUNG (22m)</button>
-        <button class="btn" onclick="clearLaser()">LASER RESET</button>
+      <div class="card">
+        <h3>3D-Simulation (JuPedSim + GPS + Laser)</h3>
+        <div class="kv" id="simBox">Modus: Live-Video</div>
+        <div class="row">
+          <button class="btn" onclick="startSim('engpass_stau')">ENGPASS-STAU</button>
+          <button class="btn" onclick="startSim('gegenstrom')">GEGENSTROM</button>
+          <button class="btn" onclick="startSim('panik_flucht')">PANIK-FLUCHT</button>
+          <button class="btn" onclick="startSim('normallage')">NORMALLAGE</button>
+          <button class="btn" onclick="stopSim()">LIVE-VIDEO</button>
+        </div>
       </div>
-    </div>
-    <div class="card">
-      <h3>Regel-Vorschläge (Mensch entscheidet)</h3>
-      <div id="proposalsBox" class="kv">Keine offenen Vorschläge.</div>
-    </div>
-    <div class="card">
-      <h3>Assistenz-Briefing (Schicht 5, nur beratend)</h3>
-      <div id="briefingBox" class="kv" style="margin-bottom:8px;">—</div>
-      <button class="btn" onclick="loadBriefing()">BRIEFING ERSTELLEN</button>
+      <div class="card">
+        <h3>Sensorik &amp; Laser-Eichung (Schicht 1 &amp; 3)</h3>
+        <div class="kv" id="calibBox">Quelle: Bodenebene / Standard</div>
+        <div class="row">
+          <button class="btn" onclick="injectLaser()">LASER-EICHUNG (22m)</button>
+          <button class="btn" onclick="clearLaser()">LASER RESET</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Debug-Rohwerte (Physik)</h3>
+        <div class="kv" id="debugPhysBox">—</div>
+      </div>
     </div>
   </div>
 <script>
@@ -647,28 +744,53 @@ async function poll(){
     const topAlert = (s.active_alerts && s.active_alerts.length)
       ? `${s.active_alerts[0].what} · ${s.active_alerts[0].where} (${Math.round(s.active_alerts[0].since_s||0)}s)`
       : 'Keine akute Warnung';
+    const flowState = (s.helbing_pressure >= 0.45 && s.max_density_pm2 >= 2.5)
+      ? '<span style="color:#f87171">TURBULENT</span>'
+      : (s.max_density_pm2 >= 2.5 ? '<span style="color:#fbbf24">STOCKEND</span>' : '<span style="color:#34d399">NORMAL</span>');
     document.getElementById('topStatus').textContent = `LAGE: ${s.risk_level} · ${s.person_count} P · ${s.is_calibrated ? (s.max_density_pm2+'/m2') : 'UNKALIBRIERT'}`;
     document.getElementById('metricsBox').innerHTML =
-      `Personen: ${s.person_count} (${s.moving_count} bewegt)<br>`+
+      `Personen: <strong>${s.person_count}</strong> (${s.moving_count} bewegt)<br>`+
       `Zell-Maximum: <strong>${densLabel}</strong><br>`+
-      `Aktiver Grund: ${topAlert}<br>`+
-      `Helbing-Druck: ${s.helbing_pressure} · Divergenz: ${s.divergence}`;
+      `Bewegungsfluss: ${flowState}<br>`+
+      `Status: ${topAlert}`;
+    const dbgBox = document.getElementById('debugPhysBox');
+    if(dbgBox) dbgBox.innerHTML = `Helbing-Druck: ${s.helbing_pressure} (Schwelle 0.45)<br>Divergenz: ${s.divergence} (Schwelle 1.20)<br>Gegenstrom: ${s.counterflow_ratio}`;
     document.getElementById('calibBox').textContent = s.is_calibrated
       ? `Tiefen-Eichung: ${String(s.depth_calib_source).toUpperCase()} (METRISCH)`
       : `Tiefen-Eichung: UNKALIBRIERT (bitte Laser/LiDAR aktivieren)`;
     const pb = document.getElementById('proposalsBox');
     if(!s.proposals || !s.proposals.length){ pb.textContent = 'Keine offenen Vorschläge.'; }
     else {
-      pb.innerHTML = s.proposals.map(p => `
-        <div class="prop ${p.severity}">
-          <strong>${p.title}</strong> (${p.status})<br>${p.reason}<br>
-          <div class="row">
-            <button class="btn" onclick="decide('${p.id}','approved')">Freigeben</button>
-            <button class="btn" onclick="decide('${p.id}','dismissed')">Verwerfen</button>
-          </div>
-        </div>`).join('');
+      pb.innerHTML = s.proposals.map(p => {
+        const isAppr = p.status === 'approved';
+        const isDism = p.status === 'dismissed';
+        const badge = isAppr
+          ? '<span class="badge b-appr">BESTÄTIGTER ALARM</span>'
+          : (isDism ? '<span class="badge b-dism">VERWORFEN</span>' : '<span class="badge b-pend">VORSCHLAG · WARTET</span>');
+        const meta = isAppr
+          ? `<div style="color:#f87171;margin-top:4px;">Freigegeben: ${p.decided_by} (${p.decided_at}) → ${p.dispatched_to}</div>`
+          : (isDism ? `<div style="color:#94a3b8;margin-top:4px;">Verworfen: ${p.decided_by} (${p.decided_at})</div>` : '');
+        const btns = isAppr ? '' : `<div class="row">
+            <button class="btn" onclick="decide('${encodeURIComponent(p.id)}','approved')">Freigeben</button>
+            <button class="btn" onclick="decide('${encodeURIComponent(p.id)}','dismissed')">Verwerfen</button>
+          </div>`;
+        return `<div class="prop ${p.status}">
+          ${badge} <span style="color:#64748b;font-size:10px;">(${p.updated_count||1}× akt.)</span><br>
+          <strong>${p.title}</strong><br>${p.reason}${meta}${btns}
+        </div>`;
+      }).join('');
+    }
+    const evb = document.getElementById('evLogBox');
+    if(evb && s.event_log && s.event_log.length){
+      evb.innerHTML = s.event_log.map(e => `<div class="evrow">[${e.time}] <strong>${e.kind}</strong> · ${e.text}</div>`).join('');
     }
   }catch(e){}
+}
+function setSideTab(t){
+  document.getElementById('paneOps').classList.toggle('active', t==='ops');
+  document.getElementById('paneDev').classList.toggle('active', t==='dev');
+  document.getElementById('sideTabOps').classList.toggle('active', t==='ops');
+  document.getElementById('sideTabDev').classList.toggle('active', t==='dev');
 }
 async function toggleOpt(key){
   const r = await fetch('/api/v2/ui/toggles', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({toggle:key})});
@@ -775,6 +897,7 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
         with rt._lock:
             snap = rt._last_situation.to_dict()
             snap["proposals"] = [p.to_dict() for p in rt._proposals.values()][-10:]
+            snap["event_log"] = list(rt._event_log[:15])
         return jsonify(snap)
 
     @app.route("/api/v2/bottleneck", methods=["GET"])
