@@ -67,6 +67,8 @@ class AugustusV2Runtime:
 
         self.running = False
         self.heatmap_enabled = True
+        self.debug_ids_enabled = False
+        self.pose_check_enabled = False
         self._lock = threading.Lock()
         self._cap_cond = threading.Condition(self._lock)
         self._frame_cond = threading.Condition(self._lock)
@@ -222,13 +224,32 @@ class AugustusV2Runtime:
             sit = self._last_situation
             pf = self._last_pf
             hm_on = self.heatmap_enabled
+            dbg_ids = self.debug_ids_enabled
 
+        # 1) Ruhige Dichte-Heatmap als Hauptebene für den Sicherheitsdienst
         if hm_on and sp is not None and sp.persons:
             pts_hm = [{"u_norm": p.u_norm, "v_norm": p.v_norm} for p in sp.persons if p.hits >= 2]
             if pts_hm:
-                CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.28)
+                CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.36)
 
-        # Stabil getrackte Fahrzeug-/Objekt-Boxen aus Schicht 3 (mit fester ID #V1.. & 2.6s Coasting, kein Flackern!)
+        # 2) Markierte Warnzonen (Hotspot-Zelle + Fahrzeug-Warnzone)
+        if sit.hotspot_uv and sit.hotspot_persons >= 4:
+            hx = int(round(sit.hotspot_uv[0] * dw))
+            hy = int(round(sit.hotspot_uv[1] * dh))
+            h_col = (70, 90, 245) if sit.max_density_pm2 >= 4.0 else ((40, 175, 245) if sit.max_density_pm2 >= 2.5 else (63, 213, 232))
+            cv2.circle(disp, (hx, hy), 38, h_col, 2, cv2.LINE_AA)
+            h_lbl = (
+                f"HOTSPOT {sit.max_density_pm2:.1f}/m2 ({sit.hotspot_persons}P)"
+                if sit.is_calibrated
+                else f"HOTSPOT ~{sit.hotspot_persons}P/Zelle (UNKALIBRIERT)"
+            )
+            cv2.rectangle(disp, (max(4, hx - 95), max(54, hy - 56)), (min(dw - 4, hx + 165), max(72, hy - 38)), (11, 15, 20), -1)
+            cv2.putText(disp, h_lbl, (max(8, hx - 90), max(67, hy - 43)), cv2.FONT_HERSHEY_SIMPLEX, 0.40, h_col, 1, cv2.LINE_AA)
+
+        # 3) Stabil getrackte Fahrzeug-/Objekt-Boxen (mit rotem Warnrahmen falls in Fußgängerzone!)
+        veh_alert_ids = {
+            a.get("what", "") for a in (sit.active_alerts or []) if a.get("rule_id") == "R_VEHICLE_IN_PEDESTRIAN_ZONE"
+        }
         if sp is not None and sp.vehicles:
             for v in sp.vehicles:
                 bn = v.get("bbox_norm")
@@ -236,19 +257,22 @@ class AugustusV2Runtime:
                     continue
                 x1, y1 = int(float(bn[0]) * dw), int(float(bn[1]) * dh)
                 x2, y2 = int(float(bn[2]) * dw), int(float(bn[3]) * dh)
-                is_coast = (v.get("state") == "coasting")
-                col_v = (45, 165, 220) if is_coast else (50, 200, 255)
-                cv2.rectangle(disp, (x1, y1), (x2, y2), col_v, 2)
-                lbl_v = f"#{v.get('track_id', 'V')} {str(v.get('cls', 'OBJ')).upper()} {int(round(float(v.get('conf', 0.0)) * 100))}%"
-                ty = max(32, y1 - 6)
-                cv2.rectangle(disp, (x1, ty - 14), (min(dw - 2, x1 + len(lbl_v) * 7 + 8), ty + 3), (11, 15, 20), -1)
+                vid_s = str(v.get("track_id", "V"))
+                in_alert = any(f"#{vid_s}" in w_txt for w_txt in veh_alert_ids)
+                col_v = (70, 80, 248) if in_alert else ((45, 165, 220) if v.get("state") == "coasting" else (50, 200, 255))
+                cv2.rectangle(disp, (x1, y1), (x2, y2), col_v, 3 if in_alert else 2)
+                lbl_v = f"WARNUNG #{vid_s} {str(v.get('cls', 'OBJ')).upper()}" if in_alert else f"#{vid_s} {str(v.get('cls', 'OBJ')).upper()} {int(round(float(v.get('conf', 0.0)) * 100))}%"
+                ty = max(58, y1 - 6)
+                cv2.rectangle(disp, (x1, ty - 15), (min(dw - 2, x1 + len(lbl_v) * 7 + 10), ty + 3), (11, 15, 20), -1)
                 cv2.putText(disp, lbl_v, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col_v, 1, cv2.LINE_AA)
+
+        # 4) Situatives Skelett NUR wenn manuell/bei Notfall-Verdacht aktiv (kein abgeschnittenes PTZ-Label!)
         if pf is not None and pf.pose_result and pf.pose_result.get("active"):
             from situational_pose import SituationalPoseAnalyzer
             SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
 
-        # Konsistente, nummerierte Personen-Punkte (nur bestätigte Tracks hits >= 2!)
-        if sp is not None:
+        # 5) Track-IDs NUR im Debug-Modus (ruhiges Leitstand-Bild als Standard!)
+        if dbg_ids and sp is not None:
             placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
                 if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
@@ -256,29 +280,38 @@ class AugustusV2Runtime:
                 px = int(round(p.u_norm * dw))
                 py = int(round(p.v_norm * dh))
                 spd = (p.vx_ms ** 2 + p.vy_ms ** 2) ** 0.5
-                if p.state == "coasting":
-                    col = (145, 175, 110)
-                    r_dot = 2
-                else:
-                    col = (80, 255, 130) if spd >= 0.40 else (232, 213, 63)
-                    r_dot = 3 if spd >= 0.40 else 2
-                cv2.circle(disp, (px, py), r_dot, col, -1, cv2.LINE_AA)
-                # Klare Track-ID-Nummer mit Schatten (Kollisionsschutz gegen Text-Salat)
+                col = (145, 175, 110) if p.state == "coasting" else ((80, 255, 130) if spd >= 0.40 else (232, 213, 63))
+                cv2.circle(disp, (px, py), 2, col, -1, cv2.LINE_AA)
                 if all(abs(px - lx0) > 28 or abs(py - ly0) > 13 for lx0, ly0 in placed_lbls):
                     placed_lbls.append((px, py))
                     id_txt = str(p.track_id)
-                    lx = min(dw - 26, px + 4)
-                    ly = max(28, py - 3)
+                    lx, ly = min(dw - 26, px + 4), max(56, py - 3)
                     cv2.putText(disp, id_txt, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (8, 10, 14), 1, cv2.LINE_AA)
                     cv2.putText(disp, id_txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.34, col, 1, cv2.LINE_AA)
 
+        # 6) Ehrliches Leitstand-HUD (keine falschen m²-Werte wenn unkalibriert!)
+        dens_txt = (
+            f"MAX-DICHTE:{sit.max_density_pm2:.1f}/m2"
+            if sit.is_calibrated
+            else f"DICHTE:UNKALIBRIERT (~{sit.hotspot_persons}P/Zelle)"
+        )
+        cal_txt = sit.depth_calib_source.upper() if sit.is_calibrated else "UNKALIBRIERT"
         hud = (
             f"AUGUSTUS v2 | VID {self._display_fps:.0f} FPS · KI {self._ai_hz:.1f} Hz | "
-            f"PERS:{sit.person_count} · DICHTE:{sit.max_density_pm2:.1f}/m2 · "
-            f"CALIB:{sit.depth_calib_source.upper()} · LAGE:{sit.risk_level}"
+            f"PERS:{sit.person_count} · {dens_txt} · CALIB:{cal_txt} · LAGE:{sit.risk_level}"
         )
-        cv2.rectangle(disp, (0, 0), (dw, 24), (11, 15, 20), -1)
-        cv2.putText(disp, hud, (10, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (232, 237, 242), 1, cv2.LINE_AA)
+        cv2.rectangle(disp, (0, 0), (dw, 26), (11, 15, 20), -1)
+        cv2.putText(disp, hud, (10, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (232, 237, 242), 1, cv2.LINE_AA)
+
+        # 7) Klares Warnbanner (WO + WAS + SEIT WANN) direkt unter der HUD-Leiste
+        if sit.active_alerts:
+            a0 = sit.active_alerts[0]
+            is_crit = (a0.get("severity") == "critical")
+            bg_a = (28, 22, 115) if is_crit else (20, 65, 115)
+            fg_a = (130, 150, 255) if is_crit else (95, 205, 255)
+            banner = f"ALARM: {a0.get('what', '')}  |  ORT: {a0.get('where', '')}  |  SEIT {float(a0.get('since_s', 0.0)):.0f}s"
+            cv2.rectangle(disp, (0, 26), (dw, 50), bg_a, -1)
+            cv2.putText(disp, banner[:118], (10, 43), cv2.FONT_HERSHEY_SIMPLEX, 0.46, fg_a, 1, cv2.LINE_AA)
         return disp
 
     def _display_loop(self) -> None:
@@ -346,14 +379,12 @@ class AugustusV2Runtime:
             with self._lock:
                 use_models = self._sim_use_models
                 prev_density = float(self._last_situation.max_density_pm2)
-                prev_risk = str(self._last_situation.risk_level)
-                prev_bn_active = bool(self._last_bn_decision.get("bottleneck", {}).get("is_bottleneck_active", False))
+                pose_trig = bool(self.pose_check_enabled)
             if sim_pf is not None and not use_models:
                 pf = sim_pf
             else:
-                # Adaptive DirectML-Taktung: M1 jeden Tick, HeadYOLO/P2PNet alternierend, M3 Pose nur bei Verdacht!
+                # Adaptive DirectML-Taktung: M1 jeden Tick, HeadYOLO/P2PNet alternierend, M3 Pose NUR bei explizitem Verdachts-Check!
                 rel_dm = sim_pf.depth_map_rel if sim_pf is not None else None
-                pose_trig = (prev_risk in ("WARNUNG", "KRITISCH")) or prev_bn_active
                 pf = self.perception.process(
                     sf,
                     depth_map_rel=rel_dm,
@@ -405,21 +436,23 @@ V2_DASHBOARD_HTML = """<!doctype html>
 <html lang="de"><head><meta charset="utf-8"/>
 <title>Augustus Aerial v2 — Leitstand</title>
 <style>
-  body { margin:0; background:#0b0f14; color:#e8edf2; font-family:system-ui,sans-serif; display:grid; grid-template-columns:1fr 370px; height:100vh; overflow:hidden; }
-  .main { display:flex; flex-direction:column; border-right:1px solid #1a222c; min-width:0; }
-  .bar { padding:9px 14px; background:#111720; border-bottom:1px solid #1a222c; display:flex; justify-content:space-between; align-items:center; gap:10px; font-family:monospace; font-size:12.5px; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; padding:0; width:100%; height:100vh; overflow:hidden; background:#0b0f14; color:#e8edf2; font-family:system-ui,sans-serif; }
+  body { display:grid; grid-template-columns:minmax(0, 1fr) 360px; }
+  .main { display:flex; flex-direction:column; border-right:1px solid #1a222c; min-width:0; min-height:0; height:100vh; }
+  .bar { padding:8px 12px; background:#111720; border-bottom:1px solid #1a222c; display:flex; justify-content:space-between; align-items:center; gap:8px; font-family:monospace; font-size:12px; flex-wrap:wrap; flex-shrink:0; }
   .cyan { color:#3fd5e8; }
-  .tabs { display:flex; gap:6px; }
-  .view { flex:1; display:none; align-items:center; justify-content:center; background:#070a0e; overflow:hidden; position:relative; }
+  .tabs { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .view { flex:1; min-height:0; display:none; align-items:center; justify-content:center; background:#070a0e; overflow:hidden; position:relative; }
   .view.active { display:flex; }
-  .view img { max-width:100%; max-height:100%; object-fit:contain; }
+  .view img { width:100%; height:100%; object-fit:contain; display:block; }
   #map3dCanvas { width:100%; height:100%; display:block; cursor:grab; }
   .hud3d { position:absolute; top:10px; left:12px; font-family:monospace; font-size:11.5px; background:rgba(11,15,20,0.82); border:1px solid #223040; padding:5px 9px; border-radius:4px; color:#3fd5e8; }
-  .side { padding:14px; overflow-y:auto; background:#0f141c; display:flex; flex-direction:column; gap:12px; }
-  .card { background:#151c26; border:1px solid #222d3a; border-radius:6px; padding:12px; }
-  .card h3 { margin:0 0 8px 0; font-size:11.5px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
-  .kv { font-family:monospace; font-size:12.5px; line-height:1.6; }
-  .btn { background:#1a222c; color:#e8edf2; border:1px solid #2b3847; padding:5px 10px; border-radius:4px; cursor:pointer; font-family:monospace; font-size:11.5px; }
+  .side { padding:12px; height:100vh; overflow-y:auto; overflow-x:hidden; background:#0f141c; display:flex; flex-direction:column; gap:10px; }
+  .card { background:#151c26; border:1px solid #222d3a; border-radius:6px; padding:10px 12px; flex-shrink:0; }
+  .card h3 { margin:0 0 6px 0; font-size:11px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
+  .kv { font-family:monospace; font-size:12px; line-height:1.55; word-break:break-word; }
+  .btn { background:#1a222c; color:#e8edf2; border:1px solid #2b3847; padding:4px 9px; border-radius:4px; cursor:pointer; font-family:monospace; font-size:11px; }
   .btn:hover, .btn.active { border-color:#3fd5e8; color:#3fd5e8; }
   .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
   .prop { border-left:3px solid #f59e0b; padding-left:8px; margin-bottom:8px; }
@@ -428,9 +461,11 @@ V2_DASHBOARD_HTML = """<!doctype html>
   <div class="main">
     <div class="bar">
       <div class="tabs">
-        <strong class="cyan" style="margin-right:8px;">AUGUSTUS v2</strong>
+        <strong class="cyan" style="margin-right:6px;">AUGUSTUS v2</strong>
         <button class="btn active" id="tabLive" onclick="setView('live')">LIVE-FEED &amp; HEATMAP</button>
         <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
+        <button class="btn" id="btnDbgIds" onclick="toggleOpt('debug_ids')">DEBUG-IDS: AUS</button>
+        <button class="btn" id="btnPose" onclick="toggleOpt('pose_check')">PTZ-POSE: AUS</button>
       </div>
       <span id="topStatus">INITIALISIERE...</span>
     </div>
@@ -603,13 +638,21 @@ async function poll(){
   try{
     const r = await fetch('/api/v2/situation');
     const s = await r.json();
-    document.getElementById('topStatus').textContent = `LAGE: ${s.risk_level} · ${s.person_count} P · ${s.max_density_pm2}/m2`;
+    const densLabel = s.is_calibrated
+      ? `${s.max_density_pm2} Pers./m² (${s.hotspot_persons||0}P in 2×2m)`
+      : `UNKALIBRIERT (~${s.hotspot_persons||0}P/Zelle)`;
+    const topAlert = (s.active_alerts && s.active_alerts.length)
+      ? `${s.active_alerts[0].what} · ${s.active_alerts[0].where} (${Math.round(s.active_alerts[0].since_s||0)}s)`
+      : 'Keine akute Warnung';
+    document.getElementById('topStatus').textContent = `LAGE: ${s.risk_level} · ${s.person_count} P · ${s.is_calibrated ? (s.max_density_pm2+'/m2') : 'UNKALIBRIERT'}`;
     document.getElementById('metricsBox').innerHTML =
       `Personen: ${s.person_count} (${s.moving_count} bewegt)<br>`+
-      `Max. Dichte: ${s.max_density_pm2} Pers./m²<br>`+
-      `Helbing-Druck: ${s.helbing_pressure}<br>`+
-      `Divergenz: ${s.divergence}`;
-    document.getElementById('calibBox').textContent = `Tiefen-Eichung: ${String(s.depth_calib_source||'default').toUpperCase()}`;
+      `Zell-Maximum: <strong>${densLabel}</strong><br>`+
+      `Aktiver Grund: ${topAlert}<br>`+
+      `Helbing-Druck: ${s.helbing_pressure} · Divergenz: ${s.divergence}`;
+    document.getElementById('calibBox').textContent = s.is_calibrated
+      ? `Tiefen-Eichung: ${String(s.depth_calib_source).toUpperCase()} (METRISCH)`
+      : `Tiefen-Eichung: UNKALIBRIERT (bitte Laser/LiDAR aktivieren)`;
     const pb = document.getElementById('proposalsBox');
     if(!s.proposals || !s.proposals.length){ pb.textContent = 'Keine offenen Vorschläge.'; }
     else {
@@ -623,6 +666,14 @@ async function poll(){
         </div>`).join('');
     }
   }catch(e){}
+}
+async function toggleOpt(key){
+  const r = await fetch('/api/v2/ui/toggles', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({toggle:key})});
+  const d = await r.json();
+  const bId = document.getElementById('btnDbgIds');
+  const bPo = document.getElementById('btnPose');
+  if(bId){ bId.textContent = 'DEBUG-IDS: ' + (d.debug_ids ? 'AN' : 'AUS'); bId.classList.toggle('active', !!d.debug_ids); }
+  if(bPo){ bPo.textContent = 'PTZ-POSE: ' + (d.pose_check ? 'AN' : 'AUS'); bPo.classList.toggle('active', !!d.pose_check); }
 }
 async function injectLaser(){
   await fetch('/api/v2/laser', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({points:[{u_norm:0.5,v_norm:0.65,distance_m:22.0,quality:1.0}]})});
@@ -781,6 +832,24 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
     @app.route("/api/v2/sim/metrics", methods=["GET"])
     def api_sim_metrics():
         return jsonify(rt.get_sim_metrics())
+
+    @app.route("/api/v2/ui/toggles", methods=["POST"])
+    def api_ui_toggles():
+        data = request.get_json(silent=True) or {}
+        t = str(data.get("toggle") or "")
+        with rt._lock:
+            if t == "debug_ids":
+                rt.debug_ids_enabled = not rt.debug_ids_enabled
+            elif t == "pose_check":
+                rt.pose_check_enabled = not rt.pose_check_enabled
+            elif t == "heatmap":
+                rt.heatmap_enabled = not rt.heatmap_enabled
+            out = {
+                "debug_ids": rt.debug_ids_enabled,
+                "pose_check": rt.pose_check_enabled,
+                "heatmap": rt.heatmap_enabled,
+            }
+        return jsonify(out)
 
     @app.route("/api/v2/video/select", methods=["POST"])
     def api_video_select():
