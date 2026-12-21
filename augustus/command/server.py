@@ -13,6 +13,7 @@ Durchgehender Minimalpfad über alle 6 Schichten — komplett ohne Drohnen-Altla
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from pathlib import Path
@@ -821,6 +822,8 @@ class AugustusV2Runtime:
 V2_DASHBOARD_HTML = """<!doctype html>
 <html lang="de"><head><meta charset="utf-8"/>
 <title>Augustus Aerial v2 — Leitstand</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   * { box-sizing:border-box; }
   html, body { margin:0; padding:0; width:100%; height:100vh; overflow:hidden; background:#0b0f14; color:#e8edf2; font-family:system-ui,sans-serif; }
@@ -833,7 +836,16 @@ V2_DASHBOARD_HTML = """<!doctype html>
   .view.active { display:flex; }
   .view img { width:100%; height:100%; object-fit:contain; display:block; }
   #map3dCanvas { width:100%; height:100%; display:block; cursor:grab; }
-  .hud3d { position:absolute; top:10px; left:12px; font-family:monospace; font-size:11.5px; background:rgba(11,15,20,0.82); border:1px solid #223040; padding:5px 9px; border-radius:4px; color:#3fd5e8; }
+  #gpsMap { width:100%; height:100%; background:#0b0f14; z-index:1; }
+  #gpsFallbackCanvas { width:100%; height:100%; display:none; background:#0b0f14; }
+  .leaflet-tile-pane { filter: invert(92%) hue-rotate(180deg) brightness(88%) contrast(92%) saturate(75%); }
+  .hud3d { position:absolute; top:10px; left:12px; z-index:500; font-family:monospace; font-size:11.5px; background:rgba(11,15,20,0.86); border:1px solid #223040; padding:5px 9px; border-radius:4px; color:#3fd5e8; }
+  .gps-ctrl { position:absolute; top:10px; right:12px; z-index:500; display:flex; gap:5px; flex-wrap:wrap; background:rgba(11,15,20,0.86); border:1px solid #223040; padding:5px 7px; border-radius:5px; }
+  .gps-legend { position:absolute; bottom:12px; left:12px; z-index:500; display:flex; gap:10px; align-items:center; font-family:monospace; font-size:11px; background:rgba(11,15,20,0.88); border:1px solid #223040; padding:5px 10px; border-radius:4px; color:#cbd5e1; }
+  .dot-lg { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  @keyframes gpsPulse { 0% { transform:scale(0.9); opacity:0.95; } 50% { transform:scale(1.45); opacity:0.45; } 100% { transform:scale(0.9); opacity:0.95; } }
+  .gps-help-pin { width:18px; height:18px; border-radius:50%; background:rgba(248,113,113,0.92); border:2px solid #fff; box-shadow:0 0 12px #ef4444; animation:gpsPulse 1.2s infinite; }
+  .gps-warn-pin { width:15px; height:15px; border-radius:50%; background:rgba(251,191,36,0.92); border:2px solid #fff; box-shadow:0 0 10px #f59e0b; animation:gpsPulse 1.4s infinite; }
   .side { padding:12px; height:100vh; overflow-y:auto; overflow-x:hidden; background:#0f141c; display:flex; flex-direction:column; gap:10px; }
   .card { background:#151c26; border:1px solid #222d3a; border-radius:6px; padding:10px 12px; flex-shrink:0; }
   .card h3 { margin:0 0 6px 0; font-size:11px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
@@ -862,6 +874,7 @@ V2_DASHBOARD_HTML = """<!doctype html>
         <strong class="cyan" style="margin-right:6px;">AUGUSTUS v2</strong>
         <button class="btn active" id="tabLive" onclick="setView('live')">LIVE-FEED &amp; HEATMAP</button>
         <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
+        <button class="btn" id="tabGps" onclick="setView('gps')">GPS-KARTE</button>
         <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">POINTCLOUD: AN</button>
         <button class="btn active" id="btnDbgIds" onclick="toggleOpt('debug_ids')">TRACK-IDS: AN</button>
         <button class="btn active" id="btnPose" onclick="toggleOpt('pose_check')">SKELETTE 24HZ: AN</button>
@@ -873,6 +886,25 @@ V2_DASHBOARD_HTML = """<!doctype html>
     <div class="view" id="view3d">
       <canvas id="map3dCanvas"></canvas>
       <div class="hud3d" id="hud3d">3D-KARTE LAEDT...</div>
+    </div>
+    <div class="view" id="viewGps">
+      <div id="gpsMap"></div>
+      <canvas id="gpsFallbackCanvas"></canvas>
+      <div class="hud3d" id="hudGps">GPS-KARTE LAEDT...</div>
+      <div class="gps-ctrl">
+        <button class="btn active" id="gpsBtnHeat" onclick="toggleGpsLayer('heat')">HEATMAP: AN</button>
+        <button class="btn active" id="gpsBtnPers" onclick="toggleGpsLayer('persons')">PERSONEN: AN</button>
+        <button class="btn active" id="gpsBtnHelp" onclick="toggleGpsLayer('help')">HILFE/NOTFÄLLE: AN</button>
+        <button class="btn active" id="gpsBtnZones" onclick="toggleGpsLayer('zones')">ZONEN &amp; KAMERA: AN</button>
+        <button class="btn" onclick="centerGpsMap()">ZENTRIEREN</button>
+      </div>
+      <div class="gps-legend">
+        <span><i class="dot-lg" style="background:#22c55e"></i>&lt;2 P/m²</span>
+        <span><i class="dot-lg" style="background:#f59e0b"></i>2–4 P/m²</span>
+        <span><i class="dot-lg" style="background:#ef4444"></i>&gt;4 P/m²</span>
+        <span><i class="dot-lg" style="background:#3fd5e8"></i>Person (anonym)</span>
+        <span><i class="dot-lg" style="background:#f87171; border:1px solid #fff"></i>Hilfe / Notfall</span>
+      </div>
     </div>
     <div class="evlog">
       <h4>Ereignis- &amp; Freigabeprotokoll (anonym, lokal)</h4>
@@ -970,9 +1002,12 @@ function setView(v){
   activeView = v;
   document.getElementById('viewLive').classList.toggle('active', v === 'live');
   document.getElementById('view3d').classList.toggle('active', v === 'map3d');
+  document.getElementById('viewGps').classList.toggle('active', v === 'gps');
   document.getElementById('tabLive').classList.toggle('active', v === 'live');
   document.getElementById('tab3d').classList.toggle('active', v === 'map3d');
+  document.getElementById('tabGps').classList.toggle('active', v === 'gps');
   if(v === 'map3d'){ resize3d(); poll3d(); }
+  if(v === 'gps'){ initGpsMap(); pollGpsMap(); }
 }
 
 function resize3d(){
@@ -1248,7 +1283,192 @@ async function pollBottleneck(){
       `Einheit: ${uTxt}` + (d.second_opinion ? `<br><span style="color:#8a97a6">DeepSeek: ${d.second_opinion}</span>` : '');
   }catch(e){}
 }
-setInterval(() => { poll(); poll3d(); pollSim(); pollBottleneck(); }, 1000); poll(); pollSim(); pollBottleneck();
+const gpsState = {
+  map: null,
+  centered: false,
+  data: null,
+  layers: { heat: true, persons: true, help: true, zones: true },
+  grpHeat: null, grpPers: null, grpHelp: null, grpZones: null,
+};
+
+function toggleGpsLayer(key){
+  gpsState.layers[key] = !gpsState.layers[key];
+  const mapBtn = { heat:'gpsBtnHeat', persons:'gpsBtnPers', help:'gpsBtnHelp', zones:'gpsBtnZones' };
+  const mapLbl = { heat:'HEATMAP', persons:'PERSONEN', help:'HILFE/NOTFÄLLE', zones:'ZONEN & KAMERA' };
+  const b = document.getElementById(mapBtn[key]);
+  if(b){
+    b.classList.toggle('active', gpsState.layers[key]);
+    b.textContent = mapLbl[key] + ': ' + (gpsState.layers[key] ? 'AN' : 'AUS');
+  }
+  renderGpsMap();
+}
+
+function centerGpsMap(){
+  gpsState.centered = false;
+  renderGpsMap();
+}
+
+function copyGpsCoord(lat, lon){
+  const txt = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  if(navigator.clipboard) navigator.clipboard.writeText(txt).catch(()=>{});
+}
+
+function initGpsMap(){
+  if(typeof L === 'undefined'){
+    document.getElementById('gpsMap').style.display = 'none';
+    const cv = document.getElementById('gpsFallbackCanvas');
+    cv.style.display = 'block';
+    const r = cv.parentElement.getBoundingClientRect();
+    cv.width = Math.max(300, Math.floor(r.width));
+    cv.height = Math.max(240, Math.floor(r.height));
+    return;
+  }
+  if(!gpsState.map){
+    gpsState.map = L.map('gpsMap', { zoomControl: true, attributionControl: false }).setView([51.48295, 11.97010], 19);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19 }).addTo(gpsState.map);
+    gpsState.grpZones = L.layerGroup().addTo(gpsState.map);
+    gpsState.grpHeat = L.layerGroup().addTo(gpsState.map);
+    gpsState.grpPers = L.layerGroup().addTo(gpsState.map);
+    gpsState.grpHelp = L.layerGroup().addTo(gpsState.map);
+  }
+  setTimeout(() => { if(gpsState.map) gpsState.map.invalidateSize(); }, 80);
+}
+
+function renderGpsFallbackCanvas(){
+  const c = document.getElementById('gpsFallbackCanvas');
+  const d = gpsState.data;
+  if(!c || !d) return;
+  const ctx = c.getContext('2d'), W = c.width, H = c.height;
+  ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, W, H);
+  const [hlat, hlon] = d.home_gps || [51.4828, 11.9701];
+  const mPerLat = 111320.0, mPerLon = 111320.0 * Math.cos(hlat * Math.PI / 180.0);
+  const toXY = (lat, lon) => {
+    const e = (lon - hlon) * mPerLon, n = (lat - hlat) * mPerLat;
+    const sc = Math.min(W, H) / 72.0;
+    return [W * 0.5 + e * sc, H * 0.84 - n * sc];
+  };
+  ctx.strokeStyle = 'rgba(63,213,232,0.12)'; ctx.lineWidth = 1;
+  for(let g=-30; g<=60; g+=10){
+    const p1 = toXY(hlat + g/mPerLat, hlon - 30/mPerLon), p2 = toXY(hlat + g/mPerLat, hlon + 30/mPerLon);
+    ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+  }
+  if(gpsState.layers.heat){
+    for(const h of (d.heatmap || [])){
+      const [x, y] = toXY(h.lat, h.lon);
+      ctx.fillStyle = h.density_pm2 >= 4.0 ? 'rgba(239,68,68,0.55)' : h.density_pm2 >= 2.0 ? 'rgba(245,158,11,0.50)' : 'rgba(34,197,94,0.38)';
+      ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI*2); ctx.fill();
+    }
+  }
+  if(gpsState.layers.persons){
+    for(const p of (d.persons || [])){
+      const [x, y] = toXY(p.lat, p.lon);
+      ctx.fillStyle = p.needs_help ? '#f87171' : '#3fd5e8';
+      ctx.beginPath(); ctx.arc(x, y, p.needs_help ? 6 : 3, 0, Math.PI*2); ctx.fill();
+    }
+  }
+}
+
+function renderGpsMap(){
+  const d = gpsState.data;
+  if(!d) return;
+  const helpCnt = (d.persons || []).filter(p => p.needs_help).length;
+  const alertCnt = (d.alerts || []).length;
+  const calTxt = d.is_calibrated ? `CALIB:${String(d.calib_source||'laser').toUpperCase()}` : 'UNKALIBRIERT';
+  document.getElementById('hudGps').textContent =
+    `GPS-KARTE · ${(d.persons||[]).length} PERS · ${helpCnt} HILFE · ${alertCnt} ALARME · MAX ${d.max_density_pm2||0} P/m² · ${calTxt}`;
+
+  if(!gpsState.map){ renderGpsFallbackCanvas(); return; }
+  if(!gpsState.centered && d.focus_gps){
+    gpsState.map.setView(d.focus_gps, 19);
+    gpsState.centered = true;
+  }
+  gpsState.grpZones.clearLayers();
+  gpsState.grpHeat.clearLayers();
+  gpsState.grpPers.clearLayers();
+  gpsState.grpHelp.clearLayers();
+
+  if(gpsState.layers.zones){
+    for(const z of (d.zones || [])){
+      if((z.polygon_gps || []).length >= 3){
+        L.polygon(z.polygon_gps, { color:'#38bdf8', weight:1.5, dashArray:'5,5', fillColor:'#38bdf8', fillOpacity:0.06 })
+          .bindTooltip(z.name || 'Zone').addTo(gpsState.grpZones);
+      }
+    }
+    if((d.fov_poly || []).length >= 3){
+      L.polygon(d.fov_poly, { color:'#3fd5e8', weight:1, fillColor:'#3fd5e8', fillOpacity:0.07 }).addTo(gpsState.grpZones);
+    }
+    if(d.cam_gps){
+      L.circleMarker(d.cam_gps, { radius:6, color:'#ffffff', fillColor:'#3fd5e8', fillOpacity:1, weight:2 })
+        .bindPopup(`<b>Kamera ${d.cam_id||''}</b><br>GPS: ${d.cam_gps[0].toFixed(6)}, ${d.cam_gps[1].toFixed(6)}`).addTo(gpsState.grpZones);
+    }
+  }
+
+  if(gpsState.layers.heat){
+    for(const h of (d.heatmap || [])){
+      const col = h.density_pm2 >= 4.0 ? '#ef4444' : h.density_pm2 >= 2.0 ? '#f59e0b' : '#22c55e';
+      const op = h.density_pm2 >= 4.0 ? 0.56 : h.density_pm2 >= 2.0 ? 0.44 : 0.28;
+      if(h.bounds_gps){
+        L.rectangle(h.bounds_gps, { color:col, weight:0.6, fillColor:col, fillOpacity:op })
+          .bindTooltip(`${h.density_pm2.toFixed(1)} P/m² (${h.count} Pers.)`).addTo(gpsState.grpHeat);
+      }else{
+        L.circle([h.lat, h.lon], { radius:1.4, color:col, weight:0.6, fillColor:col, fillOpacity:op }).addTo(gpsState.grpHeat);
+      }
+    }
+  }
+
+  if(gpsState.layers.persons){
+    for(const p of (d.persons || [])){
+      if(p.needs_help) continue;
+      L.circleMarker([p.lat, p.lon], {
+        radius: 3.5, color: '#0b0f14', weight: 0.8,
+        fillColor: p.speed_ms >= 2.0 ? '#fbbf24' : '#3fd5e8', fillOpacity: 0.92
+      }).bindTooltip(`#${p.track_id} · ${p.speed_ms.toFixed(1)} m/s · ${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`).addTo(gpsState.grpPers);
+    }
+  }
+
+  if(gpsState.layers.help){
+    for(const p of (d.persons || [])){
+      if(!p.needs_help) continue;
+      const cls = p.posture === 'lying' ? 'gps-help-pin' : 'gps-warn-pin';
+      const lbl = p.posture === 'lying' ? 'LIEGENDE PERSON (NOTFALL)' : 'HILFE / HELFERKREIS';
+      const icon = L.divIcon({ className:'', html:`<div class="${cls}"></div>`, iconSize:[18,18], iconAnchor:[9,9] });
+      L.marker([p.lat, p.lon], { icon })
+        .bindPopup(
+          `<b>${lbl} (#${p.track_id})</b><br>`+
+          `GPS: <code>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}</code><br>`+
+          `<button class="btn" style="margin-top:4px" onclick="copyGpsCoord(${p.lat},${p.lon})">GPS KOPIEREN</button>`
+        ).addTo(gpsState.grpHelp);
+    }
+    for(const a of (d.alerts || [])){
+      if(!a.gps) continue;
+      const cls = a.severity === 'critical' ? 'gps-help-pin' : 'gps-warn-pin';
+      const icon = L.divIcon({ className:'', html:`<div class="${cls}"></div>`, iconSize:[18,18], iconAnchor:[9,9] });
+      L.marker(a.gps, { icon })
+        .bindPopup(
+          `<b>${a.what || a.rule_id}</b><br>${a.where || ''}<br>`+
+          `GPS: <code>${a.gps[0].toFixed(6)}, ${a.gps[1].toFixed(6)}</code><br>`+
+          `Seit: ${a.since_s || 0}s<br>`+
+          `<button class="btn" style="margin-top:4px" onclick="copyGpsCoord(${a.gps[0]},${a.gps[1]})">GPS FÜR STREIFE KOPIEREN</button>`
+        ).addTo(gpsState.grpHelp);
+    }
+    for(const v of (d.vehicles || [])){
+      L.circleMarker([v.lat, v.lon], { radius:7, color:'#fff', weight:2, fillColor: v.is_moving ? '#ef4444' : '#f59e0b', fillOpacity:0.95 })
+        .bindPopup(`<b>Fahrzeug ${v.track_id} (${v.cls})</b><br>${v.is_moving ? 'FÄHRT' : 'STEHT'} (${v.speed_kmh} km/h)<br>GPS: ${v.lat.toFixed(6)}, ${v.lon.toFixed(6)}`)
+        .addTo(gpsState.grpHelp);
+    }
+  }
+}
+
+async function pollGpsMap(){
+  if(activeView !== 'gps') return;
+  try{
+    const r = await fetch('/api/v2/gps_map');
+    gpsState.data = await r.json();
+    renderGpsMap();
+  }catch(e){}
+}
+
+setInterval(() => { poll(); poll3d(); pollGpsMap(); pollSim(); pollBottleneck(); }, 750); poll(); pollSim(); pollBottleneck();
 </script></body></html>"""
 
 
@@ -1302,6 +1522,137 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
     @app.route("/api/v2/map3d", methods=["GET"])
     def api_map3d():
         return jsonify(rt.spatial.map3d.export_lite_json())
+
+    @app.route("/api/v2/gps_map", methods=["GET"])
+    def api_gps_map():
+        """Anonyme Live-GPS-Kartierung (Personen-Standorte, Hilfebedürftige, Heatmap-Zellen, Alarme, Zonen)."""
+        with rt._lock:
+            sp = rt._last_spatial
+            sit = rt._last_situation
+            rig = rt._world_rig
+            sensor = rt.sensor
+
+        home_lat, home_lon = 51.482800, 11.970100
+        if rig is not None and getattr(rig, "home_gps", None):
+            home_lat, home_lon = float(rig.home_gps[0]), float(rig.home_gps[1])
+        elif getattr(rt.situation, "site", None) is not None and getattr(rt.situation.site, "home_gps", None):
+            hg = rt.situation.site.home_gps
+            home_lat, home_lon = float(hg[0]), float(hg[1])
+
+        def _gps(e_m: float, n_m: float) -> List[float]:
+            lat, lon = enu_to_wgs84(float(e_m), float(n_m), home_lat, home_lon)
+            return [round(lat, 6), round(lon, 6)]
+
+        pose = sensor.pose if sensor is not None else (rig.pose if rig is not None else None)
+        cam_e, cam_n = (float(pose.enu_m[0]), float(pose.enu_m[1])) if pose is not None else (0.0, 0.0)
+        cam_gps = _gps(cam_e, cam_n)
+        focus_gps = _gps(cam_e, cam_n + 20.0)
+
+        # Sichtkegel-Dreieck (FOV) der Kamera auf der GPS-Karte
+        fov_poly: List[List[float]] = []
+        if pose is not None:
+            half_fov = math.radians(max(20.0, float(pose.fov_h_deg)) * 0.5)
+            yaw_rad = math.radians(float(pose.yaw_deg))
+            rng = 48.0
+            left_e = cam_e + rng * math.sin(yaw_rad - half_fov)
+            left_n = cam_n + rng * math.cos(yaw_rad - half_fov)
+            right_e = cam_e + rng * math.sin(yaw_rad + half_fov)
+            right_n = cam_n + rng * math.cos(yaw_rad + half_fov)
+            fov_poly = [cam_gps, _gps(left_e, left_n), _gps(right_e, right_n)]
+
+        persons_gps: List[Dict[str, Any]] = []
+        cell_counts: Dict[Tuple[int, int], int] = {}
+        cs = float(rt.spatial.map3d.cell_size_m or 2.0)
+        if sp is not None:
+            for p in sp.persons:
+                lat, lon = enu_to_wgs84(float(p.e_m), float(p.n_m), home_lat, home_lon)
+                posture = str(getattr(p, "posture", "unknown") or "unknown")
+                needs_help = posture in ("lying", "slumped", "helper_circle")
+                spd = round(math.hypot(float(p.vx_ms), float(p.vy_ms)), 2)
+                persons_gps.append({
+                    "track_id": int(p.track_id),
+                    "lat": round(lat, 6),
+                    "lon": round(lon, 6),
+                    "posture": posture,
+                    "needs_help": needs_help,
+                    "speed_ms": spd,
+                })
+                cxy = (int(math.floor(float(p.e_m) / cs)), int(math.floor(float(p.n_m) / cs)))
+                cell_counts[cxy] = cell_counts.get(cxy, 0) + 1
+
+        # 2x2m-Heatmap-Zellen als GPS-Rechtecke
+        heatmap_gps: List[Dict[str, Any]] = []
+        area_m2 = cs * cs
+        for (ix, iy), cnt in cell_counts.items():
+            e0, n0 = ix * cs, iy * cs
+            e1, n1 = e0 + cs, n0 + cs
+            clat, clon = enu_to_wgs84(e0 + 0.5 * cs, n0 + 0.5 * cs, home_lat, home_lon)
+            heatmap_gps.append({
+                "lat": round(clat, 6),
+                "lon": round(clon, 6),
+                "bounds_gps": [_gps(e0, n0), _gps(e1, n1)],
+                "count": int(cnt),
+                "density_pm2": round(float(cnt) / area_m2, 2),
+            })
+
+        # Aktive Alarme / Notfälle mit GPS-Pin
+        alerts_gps: List[Dict[str, Any]] = []
+        if sit is not None:
+            for a in (sit.active_alerts or []):
+                enu = a.get("enu_m")
+                gps_pt = _gps(enu[0], enu[1]) if (isinstance(enu, (list, tuple)) and len(enu) >= 2) else None
+                alerts_gps.append({
+                    "rule_id": a.get("rule_id"),
+                    "severity": a.get("severity", "warn"),
+                    "what": a.get("what", ""),
+                    "where": a.get("where", ""),
+                    "since_s": a.get("since_s", 0),
+                    "gps": gps_pt,
+                })
+
+        # Fahrzeuge mit GPS
+        vehicles_gps: List[Dict[str, Any]] = []
+        if sp is not None:
+            for v in (sp.vehicles or []):
+                venu = v.get("enu_m") or [0.0, 0.0]
+                vlat, vlon = enu_to_wgs84(float(venu[0]), float(venu[1]), home_lat, home_lon)
+                vehicles_gps.append({
+                    "track_id": v.get("track_id", "V?"),
+                    "cls": v.get("cls", "vehicle"),
+                    "lat": round(vlat, 6),
+                    "lon": round(vlon, 6),
+                    "is_moving": bool(v.get("is_moving", False)),
+                    "speed_kmh": round(float(v.get("speed_ms", 0.0)) * 3.6, 1),
+                })
+
+        # Konfigurierte Fußgänger-/Sperrzonen als GPS-Polygone
+        zones_gps: List[Dict[str, Any]] = []
+        site_obj = getattr(rt.situation, "site", None)
+        if site_obj is not None:
+            for z in (getattr(site_obj, "pedestrian_zones", None) or []):
+                poly_enu = getattr(z, "polygon_enu", None) or (z.get("polygon_enu") if isinstance(z, dict) else [])
+                zname = getattr(z, "name", None) or (z.get("name") if isinstance(z, dict) else "Zone")
+                if poly_enu:
+                    zones_gps.append({
+                        "name": zname,
+                        "polygon_gps": [_gps(pt[0], pt[1]) for pt in poly_enu],
+                    })
+
+        return jsonify({
+            "cam_id": pose.cam_id if pose is not None else "cam_main",
+            "home_gps": [round(home_lat, 6), round(home_lon, 6)],
+            "cam_gps": cam_gps,
+            "focus_gps": focus_gps,
+            "fov_poly": fov_poly,
+            "is_calibrated": bool(sp is not None and sp.depth_calib_source in ("laser", "ground_plane")),
+            "calib_source": sp.depth_calib_source if sp is not None else "default",
+            "max_density_pm2": round(float(sit.max_density_pm2), 2) if sit is not None else 0.0,
+            "persons": persons_gps,
+            "heatmap": heatmap_gps,
+            "alerts": alerts_gps,
+            "vehicles": vehicles_gps,
+            "zones": zones_gps,
+        })
 
     @app.route("/api/v2/laser", methods=["POST"])
     def api_laser():
