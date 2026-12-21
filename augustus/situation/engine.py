@@ -126,7 +126,9 @@ class SituationEngine:
             vid = str(v0.get("track_id") or "V1")
             vzone = self._zone_name_from_enu(ve0, vn0)
             ak = "R_VEHICLE_MOVING_CROWD" if is_mov0 else "R_VEHICLE_IN_PEDESTRIAN_ZONE"
-            ev_key = f"{ak}:{vid}"
+            # Bündelung nach Regel + Sektor (nicht nach flüchtiger V-ID -> auch über Video-Loops exakt 1 Eintrag!)
+            zone_slug = vzone.split("(")[0].strip().replace(" ", "_")
+            ev_key = f"{ak}:{zone_slug}"
             active_keys.add(ev_key)
             since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
             if is_mov0:
