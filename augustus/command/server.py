@@ -1543,7 +1543,11 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
             lat, lon = enu_to_wgs84(float(e_m), float(n_m), home_lat, home_lon)
             return [round(lat, 6), round(lon, 6)]
 
-        pose = sensor.pose if sensor is not None else (rig.pose if rig is not None else None)
+        pose = (
+            getattr(sensor, "pose", None)
+            or getattr(sensor, "_pose", None)
+            or (rig.pose if rig is not None else None)
+        )
         cam_e, cam_n = (float(pose.enu_m[0]), float(pose.enu_m[1])) if pose is not None else (0.0, 0.0)
         cam_gps = _gps(cam_e, cam_n)
         focus_gps = _gps(cam_e, cam_n + 20.0)
