@@ -43,7 +43,12 @@ def export_jupedsim_trajectories(
     out_json: Path = Path("dataset/sim_blender/trajectories.json"),
 ) -> Dict[str, Any]:
     """Exportiert JuPedSim-Bahnen, statische 3D-Strukturen, Kamerapose & Ground Truth als JSON."""
-    sim_scenario = "normallage" if scenario == "fahrzeug_zufahrt" else scenario
+    if scenario == "fahrzeug_zufahrt":
+        sim_scenario = "normallage"
+    elif scenario == "weihnachtsmarkt_vollbetrieb":
+        sim_scenario = "engpass_stau"
+    else:
+        sim_scenario = scenario
     sim = CrowdSim3D(scenario=sim_scenario, seed=42)
     frames_out: List[Dict[str, Any]] = []
 
@@ -61,6 +66,7 @@ def export_jupedsim_trajectories(
                 "vx": round((e - pe) / max(0.05, substeps_per_frame * 0.05), 2),
                 "vy": round((n - pn) / max(0.05, substeps_per_frame * 0.05), 2),
             })
+
         frame_rec: Dict[str, Any] = {
             "frame_idx": fi,
             "sim_time_s": gt["sim_time_s"],
@@ -75,7 +81,43 @@ def export_jupedsim_trajectories(
             frac = (fi % max(1, num_frames)) / float(max(1, num_frames - 1))
             veh_n = 6.5 + frac * 26.0
             frame_rec["vehicle"] = {"e": 0.0, "n": round(veh_n, 2), "yaw_deg": 0.0, "speed_kmh": 25.0}
+        elif scenario == "weihnachtsmarkt_vollbetrieb":
+            # Komplexes Real-Szenario: Engpass + 4 Fahrzeugtypen (Van, Einsatz-PKW, LKW, Ring-PKW) + Notfall im Vordergrund
+            frac = fi / float(max(1, num_frames - 1))
+            # 1) Liefer-Van fährt auf östlicher Zufahrt vor und nähert sich der Absperrung
+            van_n = 8.0 + min(1.0, frac * 1.35) * 14.5
+            van_e = 9.6 - max(0.0, frac - 0.55) * 4.2
+            van_yaw = 0.0 if frac < 0.55 else 28.0
+            # 2) Roter PKW fährt auf nördlicher Ringstraße quer vorbei
+            ring_e = -17.0 + frac * 34.0
+            frame_rec["vehicles"] = [
+                {"id": "liefer_van", "kind": "van", "e": round(van_e, 2), "n": round(van_n, 2), "yaw_deg": van_yaw, "rgba": [0.90, 0.91, 0.93, 1.0]},
+                {"id": "einsatz_pkw", "kind": "emergency", "e": 13.2, "n": 13.8, "yaw_deg": 12.0, "rgba": [0.74, 0.79, 0.86, 1.0]},
+                {"id": "markt_lkw", "kind": "truck", "e": 10.8, "n": 30.2, "yaw_deg": -82.0, "rgba": [0.52, 0.14, 0.12, 1.0]},
+                {"id": "ring_pkw", "kind": "car", "e": round(ring_e, 2), "n": 35.5, "yaw_deg": -90.0, "rgba": [0.60, 0.11, 0.11, 1.0]},
+            ]
+            # 3) Medizinischer Zwischenfall im Vordergrund ab Frame 16 (liegende Person + 2 Helfer für M3 Pose!)
+            if fi >= 16:
+                agents_frame.append({"id": 9001, "e": -1.6, "n": 10.2, "vx": 0.0, "vy": 0.0, "lying": True, "yaw_deg": 32.0})
+                agents_frame.append({"id": 9002, "e": -2.4, "n": 10.5, "vx": 0.0, "vy": 0.0})
+                agents_frame.append({"id": 9003, "e": -0.8, "n": 10.6, "vx": 0.0, "vy": 0.0})
         frames_out.append(frame_rec)
+
+    static_blocks = list(sim.static_blocks)
+    if scenario == "weihnachtsmarkt_vollbetrieb":
+        # Erweiterte Weihnachtsmarkt-Budenzeilen + historische Gebäudekulisse
+        static_blocks = [
+            ["bude_w1", "stall", -6.8, 12.0, 0.0, 3.6, 4.4, 3.2, 0.0],
+            ["bude_w2", "stall", -6.8, 17.5, 0.0, 3.6, 4.4, 3.2, 0.0],
+            ["bude_w3", "stall", -6.8, 23.0, 0.0, 3.6, 4.4, 3.2, 0.0],
+            ["bude_w4", "stall", -6.8, 28.5, 0.0, 3.6, 4.4, 3.2, 0.0],
+            ["bude_e1", "stall", 5.8, 13.5, 0.0, 3.4, 4.4, 3.2, 0.0],
+            ["bude_e2", "stall", 5.8, 19.5, 0.0, 3.4, 4.4, 3.2, 0.0],
+            ["bude_e3", "stall", 5.8, 25.5, 0.0, 3.4, 4.4, 3.2, 0.0],
+            ["baum_altmarkt", "tree", -8.5, 33.0, 0.0, 4.6, 4.6, 11.5, 0.0],
+            ["haus_nord_w", "building", -11.0, 43.0, 0.0, 18.0, 8.0, 13.0, 0.0],
+            ["haus_nord_e", "building", 10.5, 43.0, 0.0, 18.0, 8.0, 12.0, 0.0],
+        ]
 
     payload = {
         "scenario": scenario,
@@ -87,7 +129,7 @@ def export_jupedsim_trajectories(
             "pitch_deg": sim.pose.pitch_deg,
             "fov_h_deg": sim.pose.fov_h_deg,
         },
-        "static_blocks": sim.static_blocks,
+        "static_blocks": static_blocks,
         "frames": frames_out,
     }
     out_json.parent.mkdir(parents=True, exist_ok=True)

@@ -47,6 +47,17 @@ class AugustusV2Runtime:
         self.sensor = VideoFileSensor(self.video_path, cam_id="cam_main", realtime=True) if self.video_path else None
         self.perception = PerceptionPipeline(enable_yolo=enable_ai, enable_heads=enable_ai, enable_pose=enable_ai)
         self.spatial = SpatialProjector(cell_size_m=2.0)
+        if self.video_path is not None and self.video_path.stem.startswith("sim_blender_"):
+            sc_init = self.video_path.stem.replace("sim_blender_", "")
+            tj_init = Path(f"dataset/sim_blender/traj_{sc_init}.json")
+            if tj_init.exists():
+                try:
+                    import json as _json
+                    sb = _json.loads(tj_init.read_text(encoding="utf-8")).get("static_blocks")
+                    if sb:
+                        self.spatial.map3d.apply_ai_reconstructed_blocks(sb, meta={"source": f"blender:{self.video_path.stem}"})
+                except Exception:
+                    pass
         self.situation = SituationEngine(cell_size_m=2.0)
         self.bottleneck = BottleneckMonitor()
         self.advisor = SituationAdvisor()
@@ -437,6 +448,7 @@ V2_DASHBOARD_HTML = """<!doctype html>
       <h3>Blender 3D-Videos (alle 4 KI-Modelle)</h3>
       <div class="kv" id="vidBox">Aktiv: Live-Video</div>
       <div class="row">
+        <button class="btn active" onclick="loadVideo('dataset/test_videos/sim_blender_weihnachtsmarkt_vollbetrieb.mp4')">3D WEIHNACHTSMARKT VOLL</button>
         <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_engpass_stau.mp4')">3D ENGPASS</button>
         <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_panik_flucht.mp4')">3D PANIK</button>
         <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_fahrzeug_zufahrt.mp4')">3D FAHRZEUG</button>
