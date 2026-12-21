@@ -99,8 +99,8 @@ class PerceptionPipeline:
             try:
                 from depth_estimator import DepthEstimator
 
-                de = DepthEstimator()
-                if de.ready:
+                de = DepthEstimator(state=None, drone=None)
+                if de._load_model() and de.ready:
                     self._depth_est = de
             except Exception:
                 self._depth_est = None
