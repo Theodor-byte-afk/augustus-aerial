@@ -74,6 +74,10 @@ class AugustusV2Runtime:
         self.pointcloud_enabled = True
         self.debug_ids_enabled = False
         self.pose_check_enabled = False
+        self._sensor_epoch = 0
+        self._fast_pose: Any = None
+        self._fast_pose_loaded = False
+        self._reolink_cred: Optional[Tuple[str, str, str]] = None
         self._lock = threading.Lock()
         self._cap_cond = threading.Condition(self._lock)
         self._frame_cond = threading.Condition(self._lock)
@@ -256,35 +260,97 @@ class AugustusV2Runtime:
         self.situation.physics.reset()
         return {"ok": True, "video": str(vp), "name": vp.stem}
 
-    def connect_rtsp(self, rtsp_url: str, cam_id: str = "reolink_e1_zoom") -> Dict[str, Any]:
-        """Schaltet den Live-Sensor auf eine echte RTSP-Kamera (z. B. Reolink E1 Zoom) um."""
+    def connect_rtsp(
+        self,
+        rtsp_url: str,
+        cam_id: str = "reolink_e1_zoom",
+        ptz_cred: Optional[Tuple[str, str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Schaltet den Live-Sensor epoch-sicher auf eine echte RTSP-Kamera (z. B. Reolink E1 Zoom) um."""
         url = str(rtsp_url).strip()
         if not url.lower().startswith("rtsp://"):
             return {"ok": False, "error": "Ungueltige RTSP-URL (muss mit rtsp:// beginnen)"}
         old_sensor = self.sensor
         new_sensor = RtspCameraSensor(rtsp_url=url, cam_id=cam_id)
+        from augustus.spatial.site_config import SiteConfig
+
         with self._lock:
+            self._sensor_epoch += 1
             self._sim = None
             self._latest_sim_pf = None
             self._latest_sim_gt = {}
             self._proposals.clear()
+            self._dismissed_meta.clear()
             self._world_rig = None
             self._laser_meta = []
+            self._reolink_cred = ptz_cred
             self.sensor = new_sensor
             self.video_path = None
+            self.spatial.laser_calibrator.reset()
+            self.spatial._tracks.clear()
+            self.spatial._track_skeletons.clear()
+            self.spatial._veh_tracks.clear()
+            self.spatial.map3d.clear_all(source_label=f"rtsp:{cam_id}")
+            self.situation.site = SiteConfig(site_id=f"live_{cam_id}", name="Live-Kamera (unkalibriert)")
+            self.situation.physics.reset()
+            self._last_spatial = None
+            self._last_situation = SituationSnapshot(ts_wall=time.time(), cam_id=cam_id, depth_calib_source="default", is_calibrated=False)
         if old_sensor is not None:
             try:
                 old_sensor.close()
             except Exception:
                 pass
-        self.spatial.laser_calibrator.reset()
-        self.spatial._tracks.clear()
-        self.spatial._track_skeletons.clear()
-        self.spatial._veh_tracks.clear()
-        self.spatial.map3d.clear_all(source_label=f"rtsp:{cam_id}")
-        self.situation.physics.reset()
-        self._log_ui_event("KAMERA", f"Live-RTSP verbunden ({cam_id})")
+        self._log_ui_event("KAMERA", f"Live-RTSP verbunden ({cam_id}, unkalibriert)")
         return {"ok": True, "cam_id": cam_id}
+
+    def _get_fast_pose(self) -> Any:
+        """Lädt einmalig das 6,7-ms-YOLO11n-Pose-480-Modell (DirectML) für echte 24-Hz-Arm-/Kopf-Verfolgung."""
+        if not self._fast_pose_loaded:
+            self._fast_pose_loaded = True
+            fast_p = Path("local_llm/models/augustus_pose/yolo11n_pose_480.onnx")
+            if fast_p.exists():
+                try:
+                    from situational_pose import SituationalPoseAnalyzer
+
+                    fp = SituationalPoseAnalyzer(conf_thresh=0.25, model_path=fast_p)
+                    if fp.available:
+                        self._fast_pose = fp
+                except Exception:
+                    self._fast_pose = None
+        return self._fast_pose
+
+    def ptz_command(self, op: str, speed: int = 24, duration_s: float = 0.35) -> Dict[str, Any]:
+        """Sendet einen PTZ-Steuerbefehl (Left/Right/Up/Down/ZoomInc/ZoomDec/Stop) über Reolink HTTP-API (Port 80)."""
+        if self._reolink_cred is None:
+            return {"ok": False, "error": "Keine Reolink-Zugangsdaten aktiv (erst verbinden)"}
+        ip, user, pw = self._reolink_cred
+        allowed = {"Left", "Right", "Up", "Down", "ZoomInc", "ZoomDec", "Stop"}
+        if op not in allowed:
+            return {"ok": False, "error": f"Unbekannter PTZ-Befehl: {op}"}
+        import json as _json
+        import urllib.request as _req
+        from urllib.parse import quote as _quote
+
+        def _send(cmd_op: str) -> None:
+            url = f"http://{ip}/cgi-bin/api.cgi?cmd=PtzCtrl&user={_quote(user)}&password={_quote(pw)}"
+            body = _json.dumps([{"cmd": "PtzCtrl", "action": 0, "param": {"channel": 0, "op": cmd_op, "speed": int(speed)}}]).encode("utf-8")
+            r = _req.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with _req.urlopen(r, timeout=2.0) as resp:
+                resp.read()
+
+        try:
+            _send(op)
+            if op != "Stop":
+                def _auto_stop() -> None:
+                    time.sleep(max(0.1, min(1.5, float(duration_s))))
+                    try:
+                        _send("Stop")
+                    except Exception:
+                        pass
+                threading.Thread(target=_auto_stop, daemon=True).start()
+            return {"ok": True, "op": op}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def get_sim_metrics(self) -> Dict[str, Any]:
         with self._lock:
@@ -411,55 +477,70 @@ class AugustusV2Runtime:
                 cv2.rectangle(disp, (x1, ty - 15), (min(dw - 2, x1 + len(lbl_v) * 7 + 10), ty + 3), (11, 15, 20), -1)
                 cv2.putText(disp, lbl_v, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col_v, 1, cv2.LINE_AA)
 
-        # 4) Einheitliche Schleife über sp.persons: Punkt #k immer; Skelett #k nur wenn has_skeleton & SKELETTE AN; Label #k nur im DEBUG-IDS!
+        # 4) 24-Hz Live-Skelett-Pass (yolo11n_pose_480.onnx, ~6.7 ms Vollbild!) wenn SKELETTE ANZEIGEN aktiv ist!
         _SKELETON_EDGES = (
             (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
             (5, 11), (6, 12), (11, 12),
             (11, 13), (13, 15), (12, 14), (14, 16),
-            (0, 5), (0, 6),
+            (0, 5), (0, 6), (0, 1), (0, 2), (1, 3), (2, 4),
         )
         show_skels = bool(self.pose_check_enabled)
-        if (pc_on or show_skels) and sp is not None:
+        live_skels: List[Dict[str, Any]] = []
+        if show_skels:
+            fp = self._get_fast_pose()
+            if fp is not None:
+                try:
+                    res_fp = fp.analyze_roi(disp, roi_norm=(0.0, 0.0, 1.0, 1.0), conf_thresh=0.25)
+                    live_skels = res_fp.get("skeletons") or []
+                except Exception:
+                    live_skels = []
+
+        # Zeichne Live-24Hz-Skelette direkt auf Vollbild (verfolgt Arme, Hände & Kopf verzögerungsfrei!)
+        drawn_track_ids = set()
+        if show_skels and live_skels:
+            for idx_s, sk in enumerate(live_skels):
+                kpts = sk.get("kpts_norm") or []
+                if len(kpts) < 17:
+                    continue
+                su, sv = SpatialProjector._extract_skeleton_head_uv(sk)
+                # Zuordnung zur nächsten bestehenden Track-ID #k (gleiche Nummer für Punkt & Skelett!)
+                tid_match = idx_s + 1
+                if sp is not None and sp.persons:
+                    best_p = min(sp.persons, key=lambda p: (p.u_norm - su) ** 2 + (p.v_norm - sv) ** 2)
+                    if ((best_p.u_norm - su) ** 2 + (best_p.v_norm - sv) ** 2) <= (0.08 ** 2):
+                        tid_match = best_p.track_id
+                        drawn_track_ids.add(tid_match)
+                posture_s = str(sk.get("posture") or "normal")
+                sk_col = (70, 80, 248) if posture_s == "lying" else (80, 255, 175)
+                for a_i, b_i in _SKELETON_EDGES:
+                    if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
+                        p1 = (int(round(float(kpts[a_i][0]) * dw)), int(round(float(kpts[a_i][1]) * dh)))
+                        p2 = (int(round(float(kpts[b_i][0]) * dw)), int(round(float(kpts[b_i][1]) * dh)))
+                        cv2.line(disp, p1, p2, sk_col, 2, cv2.LINE_AA)
+                for kp in kpts:
+                    if float(kp[2]) >= 0.25:
+                        cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 3, sk_col, -1, cv2.LINE_AA)
+                # Kopf-Punkt #k direkt auf Nase/Kopf des 24-Hz-Skeletts
+                hx_px, hy_px = int(round(su * dw)), int(round(sv * dh))
+                cv2.circle(disp, (hx_px, hy_px), 4, (63, 213, 232), -1, cv2.LINE_AA)
+                if dbg_ids:
+                    lbl_s = f"#{tid_match}"
+                    cv2.putText(disp, lbl_s, (min(dw - 30, hx_px + 6), max(56, hy_px - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (8, 10, 14), 2, cv2.LINE_AA)
+                    cv2.putText(disp, lbl_s, (min(dw - 30, hx_px + 6), max(56, hy_px - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, sk_col, 1, cv2.LINE_AA)
+
+        # Einheitliche Schleife über sp.persons: Punkt #k für alle Personen (inkl. Fernbereich ohne Skelett!)
+        if pc_on and sp is not None:
             placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
                 if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
                     continue
+                if p.track_id in drawn_track_ids:
+                    continue
                 px = int(round(p.u_norm * dw))
                 py = int(round(p.v_norm * dh))
                 spd = (p.vx_ms ** 2 + p.vy_ms ** 2) ** 0.5
-                if p.posture == "lying":
-                    col = (70, 80, 248)
-                elif p.state == "coasting":
-                    col = (145, 175, 110)
-                else:
-                    col = (80, 255, 130) if spd >= 0.40 else (232, 213, 63)
-
-                # Skelett #k (Keypoints nur aus Projector-RAM, live am Kopf-Punkt verankert -> kein Nachziehen!)
-                if show_skels and p.has_skeleton:
-                    sk_rec = self.spatial.get_track_skeleton(p.track_id)
-                    kpts = (sk_rec or {}).get("kpts_norm") or []
-                    if len(kpts) >= 17:
-                        anc = (sk_rec or {}).get("anchor_uv")
-                        du_s = (p.u_norm - float(anc[0])) if anc else 0.0
-                        dv_s = (p.v_norm - float(anc[1])) if anc else 0.0
-                        # Begrenze Offset auf sinnvolles Maß (max. 4% Bildbreite)
-                        du_s = max(-0.04, min(0.04, du_s))
-                        dv_s = max(-0.04, min(0.04, dv_s))
-                        sk_col = (70, 80, 248) if p.posture == "lying" else col
-                        for a_i, b_i in _SKELETON_EDGES:
-                            if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
-                                p1 = (int(round((float(kpts[a_i][0]) + du_s) * dw)), int(round((float(kpts[a_i][1]) + dv_s) * dh)))
-                                p2 = (int(round((float(kpts[b_i][0]) + du_s) * dw)), int(round((float(kpts[b_i][1]) + dv_s) * dh)))
-                                cv2.line(disp, p1, p2, sk_col, 2, cv2.LINE_AA)
-                        for kp in kpts:
-                            if float(kp[2]) >= 0.25:
-                                cv2.circle(disp, (int(round((float(kp[0]) + du_s) * dw)), int(round((float(kp[1]) + dv_s) * dh))), 2, sk_col, -1, cv2.LINE_AA)
-
-                # Punkt #k immer (wenn Pointcloud aktiv)
-                if pc_on:
-                    cv2.circle(disp, (px, py), 3 if (show_skels and p.has_skeleton) else 2, col, -1, cv2.LINE_AA)
-
-                # Gemeinsames Label #k (für Punkt & Skelett) nur im DEBUG-IDS-Modus
+                col = (70, 80, 248) if p.posture == "lying" else ((145, 175, 110) if p.state == "coasting" else ((80, 255, 130) if spd >= 0.40 else (232, 213, 63)))
+                cv2.circle(disp, (px, py), 2, col, -1, cv2.LINE_AA)
                 if dbg_ids and all(abs(px - lx0) > 28 or abs(py - ly0) > 13 for lx0, ly0 in placed_lbls):
                     placed_lbls.append((px, py))
                     id_txt = f"#{p.track_id}"
@@ -514,7 +595,7 @@ class AugustusV2Runtime:
     def _display_loop(self) -> None:
         frames = 0
         t0 = time.monotonic()
-        target_dt = 1.0 / 22.0
+        target_dt = 1.0 / 24.0
         while self.running:
             lt0 = time.monotonic()
             with self._lock:
@@ -574,9 +655,11 @@ class AugustusV2Runtime:
                 last_seq = self._latest_seq
 
             with self._lock:
+                epoch_start = self._sensor_epoch
                 use_models = self._sim_use_models
                 prev_density = float(self._last_situation.max_density_pm2)
-                pose_trig = bool(self.pose_check_enabled)
+                # Wenn 24-Hz-Fast-Pose im Display-Loop aktiv ist, muss der schwere 960px-Pose nicht doppelt bremsen!
+                pose_trig = bool(self.pose_check_enabled and self._fast_pose is None)
             if sim_pf is not None and not use_models:
                 pf = sim_pf
             else:
@@ -602,6 +685,8 @@ class AugustusV2Runtime:
             bn_dec, bn_prop = self.jev_layer.evaluate(bn_metrics, allow_deepseek=False)
 
             with self._lock:
+                if epoch_start != self._sensor_epoch:
+                    continue  # Quelle wurde gewechselt -> veralteten KI-Tick sauber verwerfen!
                 self._last_pf = pf
                 self._last_spatial = sp
                 self._last_situation = sit
@@ -741,6 +826,14 @@ V2_DASHBOARD_HTML = """<!doctype html>
           <button class="btn" onclick="discoverReolink()">IM WLAN SUCHEN</button>
           <button class="btn active" onclick="connectReolink('main')">VERBINDEN (MAIN)</button>
           <button class="btn" onclick="connectReolink('sub')">SUB-STREAM</button>
+        </div>
+        <div class="row">
+          <button class="btn" onclick="ptzMove('Left')">PTZ LINKS</button>
+          <button class="btn" onclick="ptzMove('Right')">PTZ RECHTS</button>
+          <button class="btn" onclick="ptzMove('Up')">HOCH</button>
+          <button class="btn" onclick="ptzMove('Down')">RUNTER</button>
+          <button class="btn" onclick="ptzMove('ZoomInc')">ZOOM +</button>
+          <button class="btn" onclick="ptzMove('ZoomDec')">ZOOM -</button>
         </div>
       </div>
       <div class="card">
@@ -1007,6 +1100,11 @@ async function connectReolink(stream){
   const d = await r.json();
   if(b) b.textContent = d.ok ? ('Verbunden: ' + d.cam_id + ' (' + stream + ')') : ('Fehler: ' + (d.error||''));
 }
+async function ptzMove(op){
+  const r = await fetch('/api/v2/camera/ptz', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({op:op})});
+  const d = await r.json();
+  if(!d.ok){ const b = document.getElementById('reolinkBox'); if(b) b.textContent = 'PTZ: ' + (d.error||'Fehler'); }
+}
 async function startSim(sc){
   await fetch('/api/v2/sim/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({scenario:sc})});
   poll(); poll3d();
@@ -1224,19 +1322,29 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
 
         data = request.get_json(silent=True) or {}
         raw_url = str(data.get("rtsp_url") or "").strip()
+        ptz_cred = None
         if not raw_url:
             ip = str(data.get("ip") or "").strip()
             if not ip:
                 raw_url = os.getenv("AUGUSTUS_RTSP_URL", "").strip()
             else:
-                user = quote(str(data.get("user") or "admin"), safe="")
-                pw = quote(str(data.get("password") or ""), safe="")
+                u_plain = str(data.get("user") or "admin")
+                p_plain = str(data.get("password") or "")
+                ptz_cred = (ip, u_plain, p_plain)
+                user = quote(u_plain, safe="")
+                pw = quote(p_plain, safe="")
                 stream = "h264Preview_01_sub" if str(data.get("stream") or "main") == "sub" else "h264Preview_01_main"
                 auth = f"{user}:{pw}@" if pw else f"{user}:@"
                 raw_url = f"rtsp://{auth}{ip}:554/{stream}"
         if not raw_url:
             return jsonify({"ok": False, "error": "Bitte Kamera-IP angeben oder AUGUSTUS_RTSP_URL in .env setzen"}), 400
-        res = rt.connect_rtsp(raw_url, cam_id="reolink_e1_zoom")
+        res = rt.connect_rtsp(raw_url, cam_id="reolink_e1_zoom", ptz_cred=ptz_cred)
+        return jsonify(res), (200 if res.get("ok") else 400)
+
+    @app.route("/api/v2/camera/ptz", methods=["POST"])
+    def api_camera_ptz():
+        data = request.get_json(silent=True) or {}
+        res = rt.ptz_command(str(data.get("op") or "Stop"), speed=int(data.get("speed", 24)), duration_s=float(data.get("duration_s", 0.35)))
         return jsonify(res), (200 if res.get("ok") else 400)
 
     @app.route("/api/v2/video/select", methods=["POST"])
