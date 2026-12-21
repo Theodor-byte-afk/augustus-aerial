@@ -1,0 +1,56 @@
+{
+  "site_id": "weihnachtsmarkt_real_ref",
+  "name": "Marktplatz Weihnachtsmarkt (Referenz-Video)",
+  "home_gps": [51.482800, 11.970100],
+  "pose": {
+    "cam_id": "cam_marktplatz_ref",
+    "kind": "fixed_calibrated",
+    "enu_m": [0.0, 0.0, 11.5],
+    "yaw_deg": 0.0,
+    "pitch_deg": -24.0,
+    "fov_h_deg": 72.0
+  },
+  "laser_beams": [
+    ["lrf_nah", 0.50, 0.76],
+    ["lrf_links", 0.42, 0.48],
+    ["lrf_rechts", 0.58, 0.48]
+  ],
+  "pedestrian_zones": [
+    {
+      "zone_id": "fussgaengerzone_marktplatz",
+      "name": "Fußgängerzone Marktplatz",
+      "polygon_enu": [
+        [-14.0, 4.0],
+        [12.0, 4.0],
+        [12.0, 52.0],
+        [-14.0, 52.0]
+      ]
+    }
+  ],
+  "static_blocks": [
+    ["stall_l01", "stall", -12.2, 11.5, 0.0, 3.8, 4.8, 2.5, 0.0],
+    ["stall_l02", "stall", -13.0, 17.6, 0.0, 3.8, 4.8, 2.8, 0.0],
+    ["stall_l03", "stall", -13.5, 24.5, 0.0, 3.8, 4.8, 2.6, 0.0],
+    ["stall_l04", "stall", -14.2, 31.5, 0.0, 3.8, 4.8, 2.5, 0.0],
+    ["stall_r01", "stall", 12.5, 12.0, 0.0, 3.8, 4.8, 2.6, 0.0],
+    ["stall_r02", "stall", 14.0, 19.5, 0.0, 3.8, 4.8, 2.8, 0.0],
+    ["stall_r03", "stall", 15.0, 26.5, 0.0, 3.8, 4.8, 2.6, 0.0],
+    ["stall_r04", "stall", 15.0, 33.0, 0.0, 3.8, 4.8, 2.5, 0.0],
+    ["tree_t01", "tree", 0.0, 46.5, 0.0, 5.2, 5.2, 14.5, 0.0],
+    ["town_hall_c01", "building", 1.0, 76.0, 0.0, 36.0, 10.0, 14.5, 0.0],
+    ["building_l01", "building", -22.0, 21.0, 0.0, 8.0, 22.0, 10.5, 0.0],
+    ["building_l02", "building", -26.0, 45.0, 0.0, 8.0, 26.0, 11.0, 0.0],
+    ["building_r01", "building", 21.0, 23.0, 0.0, 8.0, 22.0, 11.3, 0.0],
+    ["building_r02", "building", 25.0, 45.0, 0.0, 8.0, 26.0, 11.3, 0.0]
+  ],
+  "thresholds": {
+    "density_warn_pm2": 2.5,
+    "density_crit_pm2": 4.0,
+    "helbing_pressure_crit": 0.45,
+    "divergence_crit": 1.2,
+    "vehicle_moving_ms": 0.45,
+    "vehicle_crowd_radius_m": 9.0,
+    "vehicle_crowd_min_persons": 3,
+    "hysteresis_end_s": 4.0
+  }
+}
