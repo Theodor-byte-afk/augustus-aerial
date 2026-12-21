@@ -212,8 +212,9 @@ class PerceptionPipeline:
             if self._last_depth_map is None or self._frame_idx % 4 == 1:
                 try:
                     self._depth_est.estimate_frame(work_bgr)
-                    dm = self._depth_est.get_depth_map()
-                    if dm is not None and dm.size > 0:
+                    dm_res = self._depth_est.get_depth_map()
+                    dm = dm_res[0] if isinstance(dm_res, tuple) else dm_res
+                    if dm is not None and getattr(dm, "size", 0) > 0:
                         self._last_depth_map = dm
                 except Exception:
                     pass
