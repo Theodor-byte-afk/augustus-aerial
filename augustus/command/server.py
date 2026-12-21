@@ -398,20 +398,26 @@ class AugustusV2Runtime:
                 else:
                     col = (80, 255, 130) if spd >= 0.40 else (232, 213, 63)
 
-                # Skelett #k (Keypoints nur aus Projector-RAM!)
+                # Skelett #k (Keypoints nur aus Projector-RAM, live am Kopf-Punkt verankert -> kein Nachziehen!)
                 if show_skels and p.has_skeleton:
                     sk_rec = self.spatial.get_track_skeleton(p.track_id)
                     kpts = (sk_rec or {}).get("kpts_norm") or []
                     if len(kpts) >= 17:
+                        anc = (sk_rec or {}).get("anchor_uv")
+                        du_s = (p.u_norm - float(anc[0])) if anc else 0.0
+                        dv_s = (p.v_norm - float(anc[1])) if anc else 0.0
+                        # Begrenze Offset auf sinnvolles Maß (max. 4% Bildbreite)
+                        du_s = max(-0.04, min(0.04, du_s))
+                        dv_s = max(-0.04, min(0.04, dv_s))
                         sk_col = (70, 80, 248) if p.posture == "lying" else col
                         for a_i, b_i in _SKELETON_EDGES:
                             if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
-                                p1 = (int(round(float(kpts[a_i][0]) * dw)), int(round(float(kpts[a_i][1]) * dh)))
-                                p2 = (int(round(float(kpts[b_i][0]) * dw)), int(round(float(kpts[b_i][1]) * dh)))
+                                p1 = (int(round((float(kpts[a_i][0]) + du_s) * dw)), int(round((float(kpts[a_i][1]) + dv_s) * dh)))
+                                p2 = (int(round((float(kpts[b_i][0]) + du_s) * dw)), int(round((float(kpts[b_i][1]) + dv_s) * dh)))
                                 cv2.line(disp, p1, p2, sk_col, 2, cv2.LINE_AA)
                         for kp in kpts:
                             if float(kp[2]) >= 0.25:
-                                cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 2, sk_col, -1, cv2.LINE_AA)
+                                cv2.circle(disp, (int(round((float(kp[0]) + du_s) * dw)), int(round((float(kp[1]) + dv_s) * dh))), 2, sk_col, -1, cv2.LINE_AA)
 
                 # Punkt #k immer (wenn Pointcloud aktiv)
                 if pc_on:
