@@ -1,0 +1,166 @@
+"""
+Schicht 2 — Wahrnehmungs-Pipeline (`augustus/perception/pipeline.py`)
+=====================================================================
+Bündelt die bewährten Edge-KI-Modelle (DirectML GPU) hinter dem festen Vertrag
+`SensorFrame -> PerceptionFrame`:
+  - M1: Vortrainiertes VisDrone-YOLO11s (1280px) + Gamma/CLAHE Nacht-Boost
+  - M2: Kopfpunkt-Detektion (HeadYOLO + P2PNet-VisDrone-CC)
+  - M3: Situatives Skelett (augustus_m3_pose_960 — nur bei Verdacht / ROI)
+  - Tiefe: Depth Anything V2 (relativ, wird in Schicht 3 per Laser geeicht)
+  - Szene: SegFormer (Gebäude, Buden, Bäume, Wege)
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import cv2
+import numpy as np
+
+from augustus.contracts import HeadPoint, PerceptionFrame, SensorFrame
+
+
+class PerceptionPipeline:
+    """Kapselt alle Wahrnehmungsmodelle der Schicht 2 mit sauberem Lazy-Loading."""
+
+    def __init__(
+        self,
+        enable_yolo: bool = True,
+        enable_heads: bool = True,
+        enable_pose: bool = True,
+        enable_panoptic: bool = False,
+    ) -> None:
+        self.enable_yolo = bool(enable_yolo)
+        self.enable_heads = bool(enable_heads)
+        self.enable_pose = bool(enable_pose)
+        self.enable_panoptic = bool(enable_panoptic)
+        self._loaded = False
+        self._m1: Any = None
+        self._head_yolo: Any = None
+        self._p2pnet: Any = None
+        self._pose_m3: Any = None
+        self._panoptic: Any = None
+        self._frame_idx = 0
+        self._last_pose: Dict[str, Any] = {}
+        self._last_aerial_map: Any = None
+        self._last_aerial_list: Optional[List[str]] = None
+
+    def load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+
+        if self.enable_yolo:
+            from vision_tracker import _DirectMLYoloSeg
+
+            env_m1 = os.getenv("AUGUSTUS_M1_MODEL", "").strip()
+            candidates = [
+                Path(env_m1) if env_m1 else None,
+                Path("local_llm/models/visdrone_yolo/visdrone_yolo11s_1280.onnx"),
+                Path("local_llm/models/visdrone_yolo/visdrone_yolo11m_1280.onnx"),
+                Path("local_llm/models/augustus_crowd/augustus_crowd_1280.onnx"),
+            ]
+            for c in candidates:
+                if c is not None and c.exists():
+                    self._m1 = _DirectMLYoloSeg(c)
+                    break
+
+        if self.enable_heads:
+            from live_pointcloud import HeadYoloDetector, P2PNetHeadLocalizer
+
+            hy = HeadYoloDetector()
+            if hy.available:
+                self._head_yolo = hy
+            p2p = P2PNetHeadLocalizer()
+            if p2p.available:
+                self._p2pnet = p2p
+
+        if self.enable_pose:
+            from situational_pose import SituationalPoseAnalyzer
+
+            pm = SituationalPoseAnalyzer(conf_thresh=0.18)
+            if pm.available:
+                self._pose_m3 = pm
+
+        if self.enable_panoptic:
+            from panoptic_segmenter import PanopticSegmenter
+
+            ps = PanopticSegmenter()
+            if ps.ready:
+                self._panoptic = ps
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "m1_loaded": self._m1 is not None,
+            "m2_head_yolo": self._head_yolo is not None,
+            "m2_p2pnet": self._p2pnet is not None,
+            "m3_pose": self._pose_m3 is not None,
+            "panoptic": self._panoptic is not None,
+        }
+
+    def process(
+        self,
+        sensor_frame: SensorFrame,
+        depth_map_rel: Optional[np.ndarray] = None,
+        run_pose_roi: Optional[tuple] = None,
+    ) -> PerceptionFrame:
+        self.load()
+        t0 = time.perf_counter()
+        self._frame_idx += 1
+
+        hd_bgr = sensor_frame.frame_bgr
+        hd_h, hd_w = hd_bgr.shape[:2]
+        work_bgr = cv2.resize(hd_bgr, (1280, 720), interpolation=cv2.INTER_AREA) if (hd_w > 1280 or hd_h > 720) else hd_bgr
+
+        detections: List[Dict[str, Any]] = []
+        if self._m1 is not None:
+            from vision_tracker import _apply_night_boost
+
+            detections = self._m1.predict(
+                _apply_night_boost(work_bgr),
+                conf_thresh=0.18,
+                iou_thresh=0.45,
+                max_det=150,
+            )
+
+        heads: List[HeadPoint] = []
+        if self._head_yolo is not None:
+            for ux, vy, conf, src in self._head_yolo.detect_heads(hd_bgr):
+                heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source=src))
+
+        if self._p2pnet is not None:
+            for ux, vy, conf in self._p2pnet.predict_heads(hd_bgr):
+                heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source="p2pnet"))
+
+        if self._pose_m3 is not None and (run_pose_roi is not None or self._frame_idx % 6 == 1):
+            roi = run_pose_roi or (0.30, 0.45, 1.0, 1.0)
+            self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=roi, conf_thresh=0.18)
+
+        if self._panoptic is not None and (self._frame_idx % 5 == 1 or self._last_aerial_map is None):
+            try:
+                _m, a_map, _obs = self._panoptic.segment(work_bgr)
+                self._last_aerial_map = a_map
+                self._last_aerial_list = list(self._panoptic.aerial_list)
+            except Exception:
+                pass
+
+        dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return PerceptionFrame(
+            cam_id=sensor_frame.cam_id,
+            pose=sensor_frame.pose,
+            ts_wall=sensor_frame.ts_wall,
+            ts_mono=sensor_frame.ts_mono,
+            frame_w=hd_w,
+            frame_h=hd_h,
+            detections=detections,
+            head_points=heads,
+            depth_map_rel=depth_map_rel,
+            aerial_map=self._last_aerial_map,
+            aerial_list=self._last_aerial_list,
+            pose_result=dict(self._last_pose),
+            laser_points=list(sensor_frame.laser_points),
+            inference_ms=dt_ms,
+        )
