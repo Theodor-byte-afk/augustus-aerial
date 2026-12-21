@@ -190,17 +190,10 @@ class PerceptionPipeline:
             for ux, vy, conf in self._p2pnet.predict_heads(hd_bgr):
                 heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source="p2pnet"))
 
-        # M3 Pose streng situativ: 3-ROI im Nah-/Mittelgrund, höchstens jeden 2. Tick (KI-Rate bleibt >= 4 Hz!)
-        if self._pose_m3 is not None and (run_pose_roi is not None or (pose_trigger and self._frame_idx % 2 == 1)):
-            if run_pose_roi is not None:
-                self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=run_pose_roi, conf_thresh=0.18)
-            else:
-                rois = [
-                    (0.0, 0.35, 0.55, 1.0),
-                    (0.45, 0.35, 1.0, 1.0),
-                    (0.20, 0.25, 0.80, 0.65),
-                ]
-                self._last_pose = self._pose_m3.analyze_multi_roi(hd_bgr, rois_norm=rois, conf_thresh=0.18)
+        # M3 Pose: 1 schneller Haupt-ROI (~55 ms statt 164 ms bei 3 ROIs!) jeden Tick bei aktivem Skelett-Check
+        if self._pose_m3 is not None and (run_pose_roi is not None or pose_trigger):
+            roi = run_pose_roi if run_pose_roi is not None else (0.04, 0.34, 0.96, 1.0)
+            self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=roi, conf_thresh=0.18)
         elif not pose_trigger and run_pose_roi is None:
             self._last_pose = {}
 
