@@ -97,6 +97,8 @@ class Person3D:
     hits: int = 1
     state: str = "tracked"  # tracked | coasting
     missed_s: float = 0.0
+    posture: str = "unknown"  # normal | sitting | lying | slumped | scuffle | unknown
+    has_skeleton: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -106,6 +108,8 @@ class Person3D:
             "uv": [round(self.u_norm, 4), round(self.v_norm, 4)],
             "hits": self.hits,
             "state": self.state,
+            "posture": self.posture,
+            "has_skeleton": bool(self.has_skeleton),
         }
 
 
