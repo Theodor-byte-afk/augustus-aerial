@@ -17,6 +17,7 @@ import numpy as np
 from augustus.contracts import PerceptionFrame, Person3D, SpatialFrame
 from augustus.sensors.laser_calib import LaserDepthCalibrator
 from camera_model import CameraModel
+from live_pointcloud import _optimal_assign
 from unified_map_3d import UnifiedMap3D
 
 
@@ -76,10 +77,8 @@ class SpatialProjector:
         # 1) Laser-Eichung der Tiefenkarte
         metric_depth, calib = self.laser_calibrator.calibrate(pframe.depth_map_rel, pframe.laser_points)
 
-        # 2) Kopfpunkte + VisDrone-Personen sammeln (NMS im Bildraum gegen Doppelzählung)
-        obs_uv: List[Tuple[float, float, float]] = []
-        for hp in pframe.head_points:
-            obs_uv.append((hp.u_norm, hp.v_norm, hp.conf))
+        # 2) Kopfpunkte + VisDrone-Personen sauber fusionieren (1 Person = genau 1 Punkt per Bildraum-NMS!)
+        raw_uv: List[Tuple[float, float, float]] = []
         vehicles: List[Dict[str, Any]] = []
         for d in pframe.detections:
             lbl = str(d.get("label") or "").lower()
@@ -87,78 +86,130 @@ class SpatialProjector:
             if not bn or len(bn) < 4:
                 continue
             cx = 0.5 * (float(bn[0]) + float(bn[2]))
-            cy = float(bn[1]) + 0.18 * (float(bn[3]) - float(bn[1]))
+            cy = float(bn[1]) + 0.14 * (float(bn[3]) - float(bn[1]))
             if lbl in ("person", "head"):
-                if all(math.hypot(cx - ou, cy - ov) >= 0.012 for ou, ov, _ in obs_uv):
-                    obs_uv.append((cx, cy, float(d.get("conf", 0.3))))
+                raw_uv.append((cx, cy, float(d.get("conf", 0.35)) + 0.05))
             elif lbl in ("car", "van", "truck", "bus", "motorcycle"):
                 pos_v = self._project_point_enu(cx, float(bn[3]), cam, pose.enu_m, metric_depth, target_z_m=0.5)
                 if pos_v is not None:
                     vehicles.append({"cls": lbl, "enu_m": [pos_v[0], pos_v[1]], "conf": round(float(d.get("conf", 0.5)), 2)})
+        for hp in pframe.head_points:
+            raw_uv.append((hp.u_norm, hp.v_norm, float(hp.conf)))
 
-        # 3) Bildraum-Tracking (stabile IDs ohne ENU-Teleport!) + ENU-Projektion
-        now_m = pframe.ts_mono
-        matched_tids = set()
-        persons_out: List[Person3D] = []
-
-        for u_n, v_n, _conf in obs_uv[:600]:
+        # Konfidenz-sortiertes Bildraum-NMS (verhindert Doppelpunkte auf Kopf + Torso derselben Person!)
+        raw_uv.sort(key=lambda x: -x[2])
+        obs_uv: List[Tuple[float, float, float, float, float]] = []
+        for u_n, v_n, conf in raw_uv:
+            if len(obs_uv) >= 500:
+                break
+            if any(math.hypot(u_n - ou, v_n - ov) < 0.012 for ou, ov, _, _, _ in obs_uv):
+                continue
             pos = self._project_point_enu(u_n, v_n, cam, pose.enu_m, metric_depth, target_z_m=1.60)
             if pos is None:
                 continue
-            e_m, n_m = pos
+            obs_uv.append((u_n, v_n, conf, pos[0], pos[1]))
 
-            best_tid = None
-            best_d = 0.032  # ~3.2% Bildbreite Gate
-            for tid, tr in self._tracks.items():
-                if tid in matched_tids:
-                    continue
-                d_uv = math.hypot(u_n - tr["u"], v_n - tr["v"])
-                if d_uv < best_d:
-                    best_d = d_uv
-                    best_tid = tid
+        # 3) Optimale Hungarian-Zuordnung im Bildraum mit Geschwindigkeits-Prädiktion (0 ID-Swaps, 0 Teleport!)
+        now_m = pframe.ts_mono
+        tids = list(self._tracks.keys())
+        matched_tids = set()
+        matched_obs = set()
 
-            if best_tid is not None:
-                tr = self._tracks[best_tid]
-                dt = max(0.05, now_m - tr["ts"])
-                vx = float(np.clip((e_m - tr["e"]) / dt, -5.0, 5.0))
-                vy = float(np.clip((n_m - tr["n"]) / dt, -5.0, 5.0))
-                tr["u"] = 0.6 * tr["u"] + 0.4 * u_n
-                tr["v"] = 0.6 * tr["v"] + 0.4 * v_n
-                tr["e"] = 0.55 * tr["e"] + 0.45 * e_m
-                tr["n"] = 0.55 * tr["n"] + 0.45 * n_m
-                tr["vx"] = 0.6 * tr["vx"] + 0.4 * vx
-                tr["vy"] = 0.6 * tr["vy"] + 0.4 * vy
+        if tids and obs_uv:
+            BIG = 1e6
+            cost = np.full((len(tids), len(obs_uv)), BIG, dtype=np.float64)
+            for ri, tid in enumerate(tids):
+                tr = self._tracks[tid]
+                dt_p = max(0.02, min(0.6, now_m - tr["ts"]))
+                pu = tr["u"] + tr["vu"] * dt_p
+                pv = tr["v"] + tr["vv"] * dt_p
+                gate = 0.042 if tr["hits"] >= 3 else 0.032
+                if tr.get("coasting", False):
+                    gate *= 1.35
+                bonus = 0.08 if tr["hits"] >= 3 else 0.0
+                for ci, (ou, ov, _oc, _oe, _on) in enumerate(obs_uv):
+                    d_uv = math.hypot(ou - pu, ov - pv)
+                    if d_uv <= gate:
+                        cost[ri, ci] = max(0.0, d_uv / gate - bonus)
+
+            for ri, ci in _optimal_assign(cost, max_cost=1.0):
+                tid = tids[ri]
+                ou, ov, _oc, oe, on = obs_uv[ci]
+                tr = self._tracks[tid]
+                dt = max(0.05, min(1.0, now_m - tr["ts"]))
+                new_vu = float(np.clip((ou - tr["u"]) / dt, -0.35, 0.35))
+                new_vv = float(np.clip((ov - tr["v"]) / dt, -0.35, 0.35))
+                new_vx = float(np.clip((oe - tr["e"]) / dt, -4.5, 4.5))
+                new_vy = float(np.clip((on - tr["n"]) / dt, -4.5, 4.5))
+
+                # Glatte EMA direkt auf der Person (minimales Zittern, schnelles Mitgehen)
+                tr["u"] = 0.55 * tr["u"] + 0.45 * ou
+                tr["v"] = 0.55 * tr["v"] + 0.45 * ov
+                tr["vu"] = 0.65 * tr["vu"] + 0.35 * new_vu
+                tr["vv"] = 0.65 * tr["vv"] + 0.35 * new_vv
+                tr["e"] = 0.55 * tr["e"] + 0.45 * oe
+                tr["n"] = 0.55 * tr["n"] + 0.45 * on
+                tr["vx"] = 0.65 * tr["vx"] + 0.35 * new_vx
+                tr["vy"] = 0.65 * tr["vy"] + 0.35 * new_vy
                 tr["hits"] += 1
                 tr["ts"] = now_m
-                matched_tids.add(best_tid)
-                tid_use = best_tid
-            else:
-                tid_use = self._next_id
-                self._next_id += 1
-                self._tracks[tid_use] = {
-                    "u": u_n,
-                    "v": v_n,
-                    "e": e_m,
-                    "n": n_m,
-                    "vx": 0.0,
-                    "vy": 0.0,
-                    "hits": 1,
-                    "ts": now_m,
-                }
-                matched_tids.add(tid_use)
+                tr["coasting"] = False
+                matched_tids.add(tid)
+                matched_obs.add(ci)
 
-        # Coasting / Cleanup abgelaufener Tracks
-        expired = [tid for tid, tr in self._tracks.items() if (now_m - tr["ts"]) > 2.5]
+        # Unmatched Tracks: sanftes Bildraum-Coasting (behält ID über kurze Verdeckung stabil!)
+        expired = []
+        for tid, tr in self._tracks.items():
+            if tid in matched_tids:
+                continue
+            missed_s = now_m - tr["ts"]
+            limit_s = 2.2 if tr["hits"] >= 3 else 0.7
+            if missed_s > limit_s:
+                expired.append(tid)
+                continue
+            dt_c = max(0.02, min(0.25, now_m - tr.get("last_coast_ts", tr["ts"])))
+            tr["u"] = float(np.clip(tr["u"] + tr["vu"] * dt_c, 0.0, 1.0))
+            tr["v"] = float(np.clip(tr["v"] + tr["vv"] * dt_c, 0.0, 1.0))
+            tr["vu"] *= 0.72
+            tr["vv"] *= 0.72
+            tr["vx"] *= 0.80
+            tr["vy"] *= 0.80
+            tr["coasting"] = True
+            tr["last_coast_ts"] = now_m
         for tid in expired:
             del self._tracks[tid]
 
+        # Neue Tracks nur anlegen, wenn kein aktiver/coastender Track direkt daneben liegt (Duplicate Guard!)
+        for ci, (ou, ov, _oc, oe, on) in enumerate(obs_uv):
+            if ci in matched_obs:
+                continue
+            if any(math.hypot(ou - tr["u"], ov - tr["v"]) < 0.011 for tr in self._tracks.values()):
+                continue
+            tid_new = self._next_id
+            self._next_id += 1
+            self._tracks[tid_new] = {
+                "u": ou,
+                "v": ov,
+                "vu": 0.0,
+                "vv": 0.0,
+                "e": oe,
+                "n": on,
+                "vx": 0.0,
+                "vy": 0.0,
+                "hits": 1,
+                "ts": now_m,
+                "coasting": False,
+                "last_coast_ts": now_m,
+            }
+
+        persons_out: List[Person3D] = []
         cell_counts: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
         pts_for_map: List[Tuple[int, str, float, float, float, float, float]] = []
         cs = self.map3d.cell_size_m
 
         for tid, tr in self._tracks.items():
             missed_s = max(0.0, now_m - tr["ts"])
-            state = "tracked" if tid in matched_tids else "coasting"
+            state = "tracked" if not tr.get("coasting", False) else "coasting"
             p3 = Person3D(
                 track_id=tid,
                 e_m=tr["e"],

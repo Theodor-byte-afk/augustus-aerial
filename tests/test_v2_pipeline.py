@@ -63,10 +63,10 @@ def test_v2_six_layer_minimal_path_and_rules():
     sf = drone.read_frame()
     assert sf is not None and sf.cam_id == "drone_opt"
 
-    # Schicht 2 -> 3: 18 Köpfe dicht beieinander in einer 2x2m-Zelle (>= 4.0 Pers./m² -> KRITISCH!)
+    # Schicht 2 -> 3: 32 Köpfe realistisch dicht auf kleinem Raum (>= 4.0 Pers./m² in Kernzelle -> KRITISCH!)
     heads = [
-        HeadPoint(u_norm=0.500 + (i % 5) * 0.0006, v_norm=0.650 + (i // 5) * 0.0006, conf=0.85)
-        for i in range(18)
+        HeadPoint(u_norm=0.46 + (i % 6) * 0.014, v_norm=0.61 + (i // 6) * 0.014, conf=0.85)
+        for i in range(32)
     ]
     rel_depth = np.full((36, 64), 11.0, dtype=np.float32)  # Laser bei 22.0 m -> scale = 2.0
     pf = PerceptionFrame(
@@ -85,7 +85,7 @@ def test_v2_six_layer_minimal_path_and_rules():
     sp = proj.project(pf)
     assert sp.depth_calib_source == "laser"
     assert abs(sp.depth_scale - 2.0) < 0.05
-    assert len(sp.persons) == 18
+    assert len(sp.persons) == 32
 
     # Schicht 4: Regel-Engine erkennt kritische Dichte deterministisch
     sit_eng = SituationEngine(cell_size_m=2.0)

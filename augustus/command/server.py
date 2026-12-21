@@ -16,7 +16,7 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -214,28 +214,47 @@ class AugustusV2Runtime:
             if pts_hm:
                 CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.28)
 
-        # M1 VisDrone-Boxen + M3 Pose-Skelette direkt sichtbar machen
+        # M1 Fahrzeug-Boxen (prominent in Cyan/Amber) + M3 Pose-Skelette
         if pf is not None:
             for d in pf.detections:
+                lbl = str(d.get("label") or "").lower()
+                if lbl in ("person", "head"):
+                    continue  # Personen erhalten saubere, konsistent nummerierte Punkte direkt auf dem Kopf!
                 bn = d.get("bbox_norm")
                 if not bn or len(bn) < 4:
                     continue
                 x1, y1 = int(float(bn[0]) * dw), int(float(bn[1]) * dh)
                 x2, y2 = int(float(bn[2]) * dw), int(float(bn[3]) * dh)
-                cv2.rectangle(disp, (x1, y1), (x2, y2), (232, 213, 63), 1)
+                cv2.rectangle(disp, (x1, y1), (x2, y2), (50, 195, 255), 2)
+                cv2.putText(disp, lbl.upper(), (x1, max(28, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (50, 195, 255), 1, cv2.LINE_AA)
             if pf.pose_result and pf.pose_result.get("active"):
                 from situational_pose import SituationalPoseAnalyzer
                 SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
 
+        # Konsistente, nummerierte Personen-Punkte (nur bestätigte Tracks hits >= 2!)
         if sp is not None:
+            placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
-                if p.hits < 2 or (p.state == "coasting" and p.missed_s > 1.2):
+                if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
                     continue
                 px = int(round(p.u_norm * dw))
                 py = int(round(p.v_norm * dh))
                 spd = (p.vx_ms ** 2 + p.vy_ms ** 2) ** 0.5
-                col = (80, 255, 130) if spd >= 0.45 else (232, 213, 63)
-                cv2.circle(disp, (px, py), 2, col, -1, cv2.LINE_AA)
+                if p.state == "coasting":
+                    col = (145, 175, 110)
+                    r_dot = 2
+                else:
+                    col = (80, 255, 130) if spd >= 0.40 else (232, 213, 63)
+                    r_dot = 3 if spd >= 0.40 else 2
+                cv2.circle(disp, (px, py), r_dot, col, -1, cv2.LINE_AA)
+                # Klare Track-ID-Nummer mit Schatten (Kollisionsschutz gegen Text-Salat)
+                if all(abs(px - lx0) > 28 or abs(py - ly0) > 13 for lx0, ly0 in placed_lbls):
+                    placed_lbls.append((px, py))
+                    id_txt = str(p.track_id)
+                    lx = min(dw - 26, px + 4)
+                    ly = max(28, py - 3)
+                    cv2.putText(disp, id_txt, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (8, 10, 14), 1, cv2.LINE_AA)
+                    cv2.putText(disp, id_txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.34, col, 1, cv2.LINE_AA)
 
         hud = (
             f"AUGUSTUS v2 | VID {self._display_fps:.0f} FPS · KI {self._ai_hz:.1f} Hz | "
