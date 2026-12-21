@@ -329,13 +329,22 @@ class AugustusV2Runtime:
 
             with self._lock:
                 use_models = self._sim_use_models
+                prev_density = float(self._last_situation.max_density_pm2)
+                prev_risk = str(self._last_situation.risk_level)
+                prev_bn_active = bool(self._last_bn_decision.get("bottleneck", {}).get("is_bottleneck_active", False))
             if sim_pf is not None and not use_models:
                 pf = sim_pf
             else:
-                # ALLE echten DirectML-Tracking-Modelle (M1 VisDrone, M2 HeadYOLO, M2b P2PNet, M3 Pose)
-                # laufen direkt auf dem gerenderten 3D-Simulations-Bild + simulierter Tiefenkarte & Laserpunkten!
+                # Adaptive DirectML-Taktung: M1 jeden Tick, HeadYOLO/P2PNet alternierend, M3 Pose nur bei Verdacht!
                 rel_dm = sim_pf.depth_map_rel if sim_pf is not None else None
-                pf = self.perception.process(sf, depth_map_rel=rel_dm)
+                pose_trig = (prev_risk in ("WARNUNG", "KRITISCH")) or prev_bn_active
+                pf = self.perception.process(
+                    sf,
+                    depth_map_rel=rel_dm,
+                    density_hint_pm2=prev_density,
+                    pose_trigger=pose_trig,
+                    adaptive_schedule=True,
+                )
             sp = self.spatial.project(pf)
             work = cv2.resize(sf.frame_bgr, (640, 360), interpolation=cv2.INTER_AREA)
             sit = self.situation.evaluate(sp, work_bgr=work, pose_counts=pf.pose_result.get("counts"))

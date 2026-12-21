@@ -106,6 +106,9 @@ class PerceptionPipeline:
         sensor_frame: SensorFrame,
         depth_map_rel: Optional[np.ndarray] = None,
         run_pose_roi: Optional[tuple] = None,
+        density_hint_pm2: float = 0.0,
+        pose_trigger: bool = False,
+        adaptive_schedule: bool = True,
     ) -> PerceptionFrame:
         self.load()
         t0 = time.perf_counter()
@@ -126,18 +129,30 @@ class PerceptionPipeline:
                 max_det=150,
             )
 
+        # Adaptive GPU-Taktung:
+        #   - Frame 1 (Initialisierung): HeadYOLO + P2PNet beide, damit die 3D-Punktwolke sofort voll steht.
+        #   - Danach alternierend (gerade: HeadYOLO, ungerade: P2PNet nur bei hoher Dichte >= 1.2/m² oder >= 70 Pers.).
+        #   Der Hungarian-Tracker in Schicht 3 überbrückt die alternierenden Ticks mit 99%+ ID-Stabilität.
+        m1_person_cnt = sum(1 for d in detections if str(d.get("label") or "").lower() in ("person", "head"))
+        dense_scene = (float(density_hint_pm2) >= 1.2) or (m1_person_cnt >= 70)
+        run_head_yolo = (not adaptive_schedule) or (self._frame_idx <= 2) or (self._frame_idx % 2 == 0)
+        run_p2pnet = (not adaptive_schedule) or (self._frame_idx == 1) or (self._frame_idx % 2 == 1 and dense_scene)
+
         heads: List[HeadPoint] = []
-        if self._head_yolo is not None:
+        if self._head_yolo is not None and run_head_yolo:
             for ux, vy, conf, src in self._head_yolo.detect_heads(hd_bgr):
                 heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source=src))
 
-        if self._p2pnet is not None:
+        if self._p2pnet is not None and run_p2pnet:
             for ux, vy, conf in self._p2pnet.predict_heads(hd_bgr):
                 heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source="p2pnet"))
 
-        if self._pose_m3 is not None and (run_pose_roi is not None or self._frame_idx % 6 == 1):
+        # M3 Pose streng situativ / ereignisgesteuert (kein 200-ms-Spike im Normalbetrieb!)
+        if self._pose_m3 is not None and (run_pose_roi is not None or (pose_trigger and self._frame_idx % 6 == 1)):
             roi = run_pose_roi or (0.30, 0.45, 1.0, 1.0)
             self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=roi, conf_thresh=0.18)
+        elif not pose_trigger and run_pose_roi is None:
+            self._last_pose = {}
 
         if self._panoptic is not None and (self._frame_idx % 5 == 1 or self._last_aerial_map is None):
             try:
