@@ -197,3 +197,36 @@ def test_ground_plane_calibration_for_surveyed_camera():
     )
     sp = proj.project(pf)
     assert sp.depth_calib_source == "ground_plane"
+
+
+def test_three_point_laser_ground_plane_recovers_wrong_camera_height():
+    from augustus.contracts import HeadPoint, LaserPoint
+    from camera_model import CameraModel
+
+    # Wahre Kamera auf 16.0m Höhe; wir messen 3 echte Laserpunkte auf dem Boden (z=0)
+    true_cam = CameraModel(width_px=1280, height_px=720, height_m=16.0, pitch_deg=-32.0, fov_h_deg=72.0, yaw_deg=0.0)
+    lpts = []
+    for u, v in ((0.50, 0.78), (0.43, 0.44), (0.57, 0.44)):
+        g = true_cam.point_to_ground(u * 1280, v * 720, 0.0, 120.0)
+        assert g is not None
+        d = (g[0] ** 2 + g[1] ** 2 + 16.0 ** 2) ** 0.5
+        lpts.append(LaserPoint(u_norm=u, v_norm=v, distance_m=d, quality=1.0))
+
+    # Projektion mit 4m FALSCHER Kamerahöhe (12.0m), aber den 3 echten Laserpunkten!
+    proj = SpatialProjector()
+    pf = PerceptionFrame(
+        cam_id="cam_lrf",
+        pose=CameraPose(cam_id="cam_lrf", kind="video_file", enu_m=(0.0, 0.0, 12.0), pitch_deg=-32.0, fov_h_deg=72.0),
+        ts_wall=100.0,
+        ts_mono=10.0,
+        frame_w=1280,
+        frame_h=720,
+        head_points=[HeadPoint(u_norm=0.50, v_norm=0.56, conf=0.9)],
+        laser_points=lpts,
+    )
+    sp = proj.project(pf)
+    assert sp.depth_calib_source == "laser"
+    assert sp.laser_points_used == 3
+    g_true = true_cam.point_to_ground(0.50 * 1280, 0.56 * 720, 1.60, 120.0)
+    assert abs(sp.persons[0].e_m - g_true[0]) < 0.25
+    assert abs(sp.persons[0].n_m - g_true[1]) < 0.25
