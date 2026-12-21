@@ -57,7 +57,7 @@ class SpatialProjector:
                 return round(pose_enu[0] + float(e_rel[0]), 2), round(pose_enu[1] + float(n_rel[0]), 2)
 
         # 2) Fallback: exakte Strahl×Bodenebene-Projektion über Kamerapose
-        g = cam.point_to_ground(u_px, v_px, target_z_m=target_z_m, max_range_m=120.0)
+        g = cam.point_to_ground(u_px, v_px, float(target_z_m), 120.0)
         if g is None:
             return None
         return round(pose_enu[0] + g[0], 2), round(pose_enu[1] + g[1], 2)
