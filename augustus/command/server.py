@@ -56,8 +56,12 @@ class AugustusV2Runtime:
         self.bottleneck = BottleneckMonitor()
         self.advisor = SituationAdvisor()
         self.audit = AnonymousAuditLogger(log_path=audit_path)
-        self.jev_layer = JevBottleneckDecisionLayer(audit_logger=self.audit, enable_deepseek_second_opinion=True)
+        # Cloud-Aufrufe (DeepSeek) im KI-Takt standardmäßig AUS (100 % lokal, kein 8s-Blockieren im Ernstfall!)
+        self.jev_layer = JevBottleneckDecisionLayer(audit_logger=self.audit, enable_deepseek_second_opinion=False)
         self._last_bn_decision: Dict[str, Any] = self.jev_layer.last_decision
+        self.dismiss_cooldown_s: float = 600.0  # 10 Min. Sperrzeit für verworfene Ereignisse
+        self._dismissed_meta: Dict[str, Dict[str, float]] = {}
+        self.allowed_video_dir: Path = Path("dataset/test_videos").resolve()
 
         self.running = False
         self.heatmap_enabled = True
@@ -111,32 +115,66 @@ class AugustusV2Runtime:
             self._event_log = self._event_log[:30]
 
     def _merge_proposal_locked(self, prop: AlertProposal) -> None:
-        """Bündelt Vorschläge pro Ereignis-Key (1 Eintrag pro Fahrzeug/Zone, laufend aktualisiert statt Spam)."""
+        """
+        Bündelt Vorschläge pro Ereignis-Key mit harten Sicherheitsgarantien:
+          - Verworfene Ereignisse kehren nach Sperrzeit (`dismiss_cooldown_s`) ODER bei
+            Eskalation (höhere Stufe / +30% Kennzahl) wieder als `pending` zurück.
+          - Offene (`pending`) Vorschläge werden NIEMALS automatisch gelöscht!
+        """
         key = prop.event_key or prop.proposal_id
         existing = self._proposals.get(key)
+        now_ts = float(prop.ts_wall or time.time())
         if existing is not None:
-            # Verworfenes identisches Ereignis nicht sofort wieder hochspülen
-            if existing.status == "dismissed" and existing.severity == prop.severity:
+            if existing.status == "dismissed":
+                meta = self._dismissed_meta.get(key, {})
+                elapsed = now_ts - float(meta.get("ts", existing.ts_wall))
+                sev_rank = {"info": 0, "warn": 1, "critical": 2}
+                escalated_sev = sev_rank.get(prop.severity, 0) > sev_rank.get(existing.severity, 0)
+                old_dens = float(meta.get("density", 0.0))
+                new_dens = float((prop.metrics or {}).get("max_density_pm2", 0.0))
+                old_pers = float(meta.get("persons", 0.0))
+                new_pers = float((prop.metrics or {}).get("near_persons", (prop.metrics or {}).get("hotspot_persons", 0.0)))
+                escalated_val = (old_dens > 0.1 and new_dens >= old_dens * 1.30) or (old_pers >= 2.0 and new_pers >= old_pers * 1.30)
+
+                if elapsed < self.dismiss_cooldown_s and not escalated_sev and not escalated_val:
+                    return
+                # Wieder vorschlagen (Sperrzeit abgelaufen oder Eskalation!)
+                existing.status = "pending"
+                existing.severity = prop.severity
+                existing.title = prop.title
+                existing.reason = prop.reason
+                existing.metrics = dict(prop.metrics)
+                existing.enu_m = prop.enu_m
+                existing.ts_wall = now_ts
+                existing.updated_count += 1
+                why = "Sperrzeit abgelaufen" if elapsed >= self.dismiss_cooldown_s else "Eskalation"
+                self._log_ui_event("WIEDERVORLAGE", f"{prop.title} ({why})")
                 return
+
             existing.reason = prop.reason
             existing.metrics = dict(prop.metrics)
             existing.enu_m = prop.enu_m
-            existing.ts_wall = prop.ts_wall
+            existing.ts_wall = now_ts
             existing.updated_count += 1
             if existing.severity != prop.severity and prop.severity == "critical":
                 existing.severity = prop.severity
                 existing.title = prop.title
-                if existing.status == "dismissed":
-                    existing.status = "pending"
-                    self._log_ui_event("ESKALATION", f"{prop.title} — Stufe auf KRITISCH geaendert")
+                self._log_ui_event("ESKALATION", f"{prop.title} — Stufe auf KRITISCH geaendert")
             return
+
         prop.proposal_id = key
         prop.event_key = key
         self._proposals[key] = prop
         self._log_ui_event("VORSCHLAG", f"{prop.title}: {prop.reason}")
-        if len(self._proposals) > 20:
-            oldest = next(iter(self._proposals))
-            self._proposals.pop(oldest, None)
+
+        # Aufräumen über 20 Einträge: NIEMALS offene (`pending`) Vorschläge löschen!
+        while len(self._proposals) > 20:
+            victim = next((k for k, p in self._proposals.items() if p.status == "dismissed"), None)
+            if victim is None:
+                victim = next((k for k, p in self._proposals.items() if p.status == "approved"), None)
+            if victim is None:
+                break  # Alle Einträge sind `pending` -> nichts löschen!
+            self._proposals.pop(victim, None)
 
     def start_simulation(self, scenario: str = "engpass_stau", use_models: bool = True) -> Dict[str, Any]:
         from augustus.sim.crowd_sim import CrowdSim3D
@@ -480,7 +518,8 @@ class AugustusV2Runtime:
             work = cv2.resize(sf.frame_bgr, (640, 360), interpolation=cv2.INTER_AREA)
             sit = self.situation.evaluate(sp, work_bgr=work, pose_counts=pf.pose_result.get("counts"))
             bn_metrics = self.bottleneck.measure(sp)
-            bn_dec, bn_prop = self.jev_layer.evaluate(bn_metrics, allow_deepseek=True)
+            # Kein synchroner Cloud-Call im KI-Takt (100 % lokal, kein Einfrieren im Ernstfall!)
+            bn_dec, bn_prop = self.jev_layer.evaluate(bn_metrics, allow_deepseek=False)
 
             with self._lock:
                 self._last_pf = pf
@@ -516,6 +555,11 @@ class AugustusV2Runtime:
             if decision == "approved":
                 self._log_ui_event("FREIGEGEBEN", f"{prop.title} — {prop.decided_by} -> {prop.dispatched_to}")
             else:
+                self._dismissed_meta[proposal_id] = {
+                    "ts": float(prop.ts_wall or time.time()),
+                    "density": float((prop.metrics or {}).get("max_density_pm2", 0.0)),
+                    "persons": float((prop.metrics or {}).get("near_persons", (prop.metrics or {}).get("hotspot_persons", 0.0))),
+                }
                 self._log_ui_event("VERWORFEN", f"{prop.title} — {prop.decided_by}")
         self.audit.log_event("proposal_decision", {"proposal": out, "decision": decision})
         return out
@@ -963,11 +1007,12 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
                     sensor_id=str(p.get("sensor_id", "laser_0")),
                 )
             )
-        if rt.sensor is not None:
-            rt.sensor.set_laser_points(lpts)
-        if not lpts:
-            rt.spatial.laser_calibrator.reset()
-            rt._laser_meta = []
+        with rt._lock:
+            if rt.sensor is not None:
+                rt.sensor.set_laser_points(lpts)
+            if not lpts:
+                rt.spatial.laser_calibrator.reset()
+                rt._laser_meta = []
         return jsonify({"ok": True, "laser_points": len(lpts)})
 
     @app.route("/api/v2/proposals/<proposal_id>/decide", methods=["POST"])
@@ -1026,7 +1071,17 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
     @app.route("/api/v2/video/select", methods=["POST"])
     def api_video_select():
         data = request.get_json(silent=True) or {}
-        vp = Path(str(data.get("video_path") or ""))
+        raw_vp = str(data.get("video_path") or "").strip()
+        if not raw_vp:
+            return jsonify({"ok": False, "error": "Kein Videopfad angegeben"}), 400
+        try:
+            vp = Path(raw_vp).resolve()
+            allowed_root = rt.allowed_video_dir.resolve()
+            vp.relative_to(allowed_root)
+        except Exception:
+            return jsonify({"ok": False, "error": "Zugriff verweigert: nur Videos aus dem freigegebenen Ordner erlaubt"}), 403
+        if vp.suffix.lower() not in (".mp4", ".avi", ".mov", ".mkv"):
+            return jsonify({"ok": False, "error": "Ungueltiges Videoformat"}), 400
         static_blocks = None
         if vp.stem.startswith("sim_blender_"):
             sc = vp.stem.replace("sim_blender_", "")
