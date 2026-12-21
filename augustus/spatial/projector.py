@@ -72,14 +72,25 @@ class SpatialProjector:
         self,
         unified_map: Optional[UnifiedMap3D] = None,
         cell_size_m: float = 2.0,
+        enable_video_3d_recon: bool = True,
+        scene_recon_interval_s: float = 5.0,
     ) -> None:
         self.map3d = unified_map if unified_map is not None else UnifiedMap3D(cell_size_m=cell_size_m)
         self.laser_calibrator = LaserDepthCalibrator()
+        self.enable_video_3d_recon = bool(enable_video_3d_recon)
+        self._scene_recon_interval_s = max(1.0, float(scene_recon_interval_s))
+        self._last_scene_recon_mono: float = -1e9
+        self._scene_recon_done: bool = False
         self._next_id = 1
         self._tracks: Dict[int, Dict[str, float]] = {}
         self._track_skeletons: Dict[int, Dict[str, Any]] = {}  # Nur intern im RAM (nie im Datenvertrag!)
         self._next_veh_id = 1
         self._veh_tracks: Dict[int, Dict[str, Any]] = {}
+
+    def reset_scene_reconstruction(self) -> None:
+        """Setzt den Zeitstempel der Live-Video-3D-Rekonstruktion zurück (z. B. nach Kamera-/Videowechsel)."""
+        self._last_scene_recon_mono = -1e9
+        self._scene_recon_done = False
 
     def get_track_skeleton(self, track_id: int) -> Optional[Dict[str, Any]]:
         """Liefert die internen Skelett-Keypoints eines Tracks ausschließlich für den lokalen Overlay-Renderer."""
@@ -664,7 +675,37 @@ class SpatialProjector:
             cell_counts.setdefault(cxy, []).append((p3.vx_ms, p3.vy_ms))
             pts_for_map.append((tid, "head", p3.e_m, p3.n_m, p3.z_m, p3.vx_ms, p3.vy_ms))
 
-        # 4) In gemeinsame 3D-Karte einspeisen
+        # 4) Automatische 3D-Umgebungsrekonstruktion live aus Video (Depth Anything V2 + Laser-Eichung + Panoptic)
+        if (
+            self.enable_video_3d_recon
+            and metric_depth is not None
+            and pframe.aerial_map is not None
+            and pframe.aerial_list
+            and not getattr(self.map3d, "_ai_reconstructed_blocks", None)
+            and (not self._scene_recon_done or (now_m - self._last_scene_recon_mono) >= self._scene_recon_interval_s)
+        ):
+            try:
+                aspect_wh = float(max(1, pframe.frame_w)) / float(max(1, pframe.frame_h))
+                self.map3d.reconstruct_from_frame(
+                    cam_id=pframe.cam_id,
+                    depth_map=metric_depth,
+                    aerial_map=pframe.aerial_map,
+                    aerial_list=pframe.aerial_list,
+                    camera_enu=pose.enu_m,
+                    yaw_deg=pose.yaw_deg,
+                    pitch_deg=pose.pitch_deg,
+                    fov_h_deg=pose.fov_h_deg,
+                    aspect_wh=aspect_wh,
+                    merge=self._scene_recon_done,
+                    source_label=f"video_3d:{calib.source}",
+                    now=pframe.ts_wall,
+                )
+                self._scene_recon_done = True
+                self._last_scene_recon_mono = now_m
+            except Exception:
+                pass
+
+        # 5) Live-Personen & Dichte in gemeinsame 3D-Karte einspeisen
         area_m2 = cs * cs
         cdens = {
             k: (len(vs) / area_m2, sum(v[0] for v in vs) / len(vs), sum(v[1] for v in vs) / len(vs))
