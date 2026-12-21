@@ -67,6 +67,7 @@ class AugustusV2Runtime:
 
         self.running = False
         self.heatmap_enabled = True
+        self.pointcloud_enabled = True
         self.debug_ids_enabled = False
         self.pose_check_enabled = False
         self._lock = threading.Lock()
@@ -224,6 +225,7 @@ class AugustusV2Runtime:
             sit = self._last_situation
             pf = self._last_pf
             hm_on = self.heatmap_enabled
+            pc_on = self.pointcloud_enabled
             dbg_ids = self.debug_ids_enabled
 
         # 1) Ruhige Dichte-Heatmap als Hauptebene für den Sicherheitsdienst
@@ -271,8 +273,8 @@ class AugustusV2Runtime:
             from situational_pose import SituationalPoseAnalyzer
             SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
 
-        # 5) Track-IDs NUR im Debug-Modus (ruhiges Leitstand-Bild als Standard!)
-        if dbg_ids and sp is not None:
+        # 5) Live-3D-Pointcloud-Punkte (immer sauber sichtbar, per POINTCLOUD schaltbar) — ID-Nummern nur im DEBUG-IDS-Modus!
+        if pc_on and sp is not None:
             placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
                 if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
@@ -282,7 +284,7 @@ class AugustusV2Runtime:
                 spd = (p.vx_ms ** 2 + p.vy_ms ** 2) ** 0.5
                 col = (145, 175, 110) if p.state == "coasting" else ((80, 255, 130) if spd >= 0.40 else (232, 213, 63))
                 cv2.circle(disp, (px, py), 2, col, -1, cv2.LINE_AA)
-                if all(abs(px - lx0) > 28 or abs(py - ly0) > 13 for lx0, ly0 in placed_lbls):
+                if dbg_ids and all(abs(px - lx0) > 28 or abs(py - ly0) > 13 for lx0, ly0 in placed_lbls):
                     placed_lbls.append((px, py))
                     id_txt = str(p.track_id)
                     lx, ly = min(dw - 26, px + 4), max(56, py - 3)
@@ -464,6 +466,7 @@ V2_DASHBOARD_HTML = """<!doctype html>
         <strong class="cyan" style="margin-right:6px;">AUGUSTUS v2</strong>
         <button class="btn active" id="tabLive" onclick="setView('live')">LIVE-FEED &amp; HEATMAP</button>
         <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
+        <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">POINTCLOUD: AN</button>
         <button class="btn" id="btnDbgIds" onclick="toggleOpt('debug_ids')">DEBUG-IDS: AUS</button>
         <button class="btn" id="btnPose" onclick="toggleOpt('pose_check')">PTZ-POSE: AUS</button>
       </div>
@@ -670,8 +673,10 @@ async function poll(){
 async function toggleOpt(key){
   const r = await fetch('/api/v2/ui/toggles', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({toggle:key})});
   const d = await r.json();
+  const bPc = document.getElementById('btnPc');
   const bId = document.getElementById('btnDbgIds');
   const bPo = document.getElementById('btnPose');
+  if(bPc){ bPc.textContent = 'POINTCLOUD: ' + (d.pointcloud ? 'AN' : 'AUS'); bPc.classList.toggle('active', !!d.pointcloud); }
   if(bId){ bId.textContent = 'DEBUG-IDS: ' + (d.debug_ids ? 'AN' : 'AUS'); bId.classList.toggle('active', !!d.debug_ids); }
   if(bPo){ bPo.textContent = 'PTZ-POSE: ' + (d.pose_check ? 'AN' : 'AUS'); bPo.classList.toggle('active', !!d.pose_check); }
 }
@@ -838,13 +843,16 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
         data = request.get_json(silent=True) or {}
         t = str(data.get("toggle") or "")
         with rt._lock:
-            if t == "debug_ids":
+            if t == "pointcloud":
+                rt.pointcloud_enabled = not rt.pointcloud_enabled
+            elif t == "debug_ids":
                 rt.debug_ids_enabled = not rt.debug_ids_enabled
             elif t == "pose_check":
                 rt.pose_check_enabled = not rt.pose_check_enabled
             elif t == "heatmap":
                 rt.heatmap_enabled = not rt.heatmap_enabled
             out = {
+                "pointcloud": rt.pointcloud_enabled,
                 "debug_ids": rt.debug_ids_enabled,
                 "pose_check": rt.pose_check_enabled,
                 "heatmap": rt.heatmap_enabled,
