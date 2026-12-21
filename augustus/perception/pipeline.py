@@ -161,8 +161,8 @@ class PerceptionPipeline:
                     if c_val >= 0.48:
                         detections.append(d)
 
-        # M1b COCO-YOLO11s-seg (~30 ms, alle 2 Frames): stärkt Fahrzeugklassen UND Nahbereichs-Personen (z.B. Reolink im Raum!)
-        if self._m1b_coco is not None and ((not adaptive_schedule) or self._frame_idx <= 2 or self._frame_idx % 2 == 0):
+        # M1b COCO-YOLO11s-seg (~30 ms, alle 4 Frames): stärkt Fahrzeugklassen UND Nahbereichs-Personen
+        if self._m1b_coco is not None and ((not adaptive_schedule) or self._frame_idx <= 2 or self._frame_idx % 4 == 0):
             coco_in = boosted_bgr if boosted_bgr is not None else work_bgr
             coco_raw = self._m1b_coco.predict(coco_in, conf_thresh=0.35, iou_thresh=0.45, max_det=50)
             self._last_m1b_vehs = [
@@ -173,12 +173,13 @@ class PerceptionPipeline:
         if self._last_m1b_vehs:
             detections.extend(self._last_m1b_vehs)
 
-        # Adaptive GPU-Taktung:
-        #   - Frame 1 (Initialisierung): HeadYOLO + P2PNet beide, damit die 3D-Punktwolke sofort voll steht.
-        #   - Danach alternierend (gerade: HeadYOLO, ungerade: P2PNet nur bei hoher Dichte >= 1.2/m² oder >= 70 Pers.).
-        #   Der Hungarian-Tracker in Schicht 3 überbrückt die alternierenden Ticks mit 99%+ ID-Stabilität.
+        # Adaptive GPU-Taktung (max. Punkt-Hz!):
+        #   - M1 VisDrone läuft JEDEN Tick als schneller Haupt-Detektor (~80-100 ms).
+        #   - M2 HeadYOLO läuft alle 2 Ticks, M2b P2PNet nur bei wirklich dichter Menge (>= 2.0 Pers./m² oder >= 110 Pers.).
+        #   - M1b COCO läuft alle 4 Ticks (Fahrzeuge + Nahbereich).
+        #   - Depth Anything V2 läuft alle 12 Ticks (Hintergrund-Tiefe ändert sich langsam).
         m1_person_cnt = sum(1 for d in detections if str(d.get("label") or "").lower() in ("person", "head"))
-        dense_scene = (float(density_hint_pm2) >= 1.2) or (m1_person_cnt >= 70)
+        dense_scene = (float(density_hint_pm2) >= 2.0) or (m1_person_cnt >= 110)
         run_head_yolo = (not adaptive_schedule) or (self._frame_idx <= 2) or (self._frame_idx % 2 == 0)
         run_p2pnet = (not adaptive_schedule) or (self._frame_idx == 1) or (self._frame_idx % 2 == 1 and dense_scene)
 
@@ -207,10 +208,10 @@ class PerceptionPipeline:
             except Exception:
                 pass
 
-        # Depth Anything V2 (nur wenn keine externe/simulierte Tiefenkarte übergeben wurde — alle 4 Frames gecacht)
+        # Depth Anything V2 (alle 12 Frames gecacht -> spart GPU-Zeit für hohe Punkt-Hz!)
         out_depth = depth_map_rel
         if out_depth is None and self._depth_est is not None:
-            if self._last_depth_map is None or self._frame_idx % 4 == 1:
+            if self._last_depth_map is None or self._frame_idx % 12 == 1:
                 try:
                     self._depth_est.estimate_frame(work_bgr)
                     dm_res = self._depth_est.get_depth_map()
