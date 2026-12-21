@@ -105,7 +105,8 @@ class SituationEngine:
                 )
             )
 
-        if helbing >= self.PRESSURE_CRIT:
+        # Helbing-Turbulenz existiert physikalisch erst bei dichter Menge (ab >= 2.0 Pers./m²)!
+        if helbing >= self.PRESSURE_CRIT and max_dens >= 2.0:
             risk = "KRITISCH"
             proposals.append(
                 AlertProposal(
@@ -113,14 +114,15 @@ class SituationEngine:
                     rule_id="R_HELBING_TURBULENCE",
                     severity="critical",
                     title="Crowd-Turbulenz erkannt",
-                    reason=f"Helbing-Druck {helbing:.2f} >= {self.PRESSURE_CRIT:.2f}.",
+                    reason=f"Helbing-Druck {helbing:.2f} >= {self.PRESSURE_CRIT:.2f} bei {max_dens:.1f} Pers./m².",
                     enu_m=hotspot_enu,
-                    metrics={"helbing_pressure": round(helbing, 3)},
+                    metrics={"helbing_pressure": round(helbing, 3), "max_density_pm2": round(max_dens, 2)},
                     ts_wall=spatial.ts_wall,
                 )
             )
 
-        if div >= self.DIVERGENCE_CRIT:
+        # Panik-Divergenz erfordert eine echte Menschenansammlung (verhindert Fehlalarme bei wenigen Passanten)
+        if div >= self.DIVERGENCE_CRIT and len(spatial.persons) >= 15 and max_dens >= 0.75:
             risk = "KRITISCH"
             proposals.append(
                 AlertProposal(
@@ -128,9 +130,9 @@ class SituationEngine:
                     rule_id="R_PANIC_DIVERGENCE",
                     severity="critical",
                     title="Strahlenförmige Fluchtbewegung",
-                    reason=f"Divergenz {div:.2f} >= {self.DIVERGENCE_CRIT:.2f}.",
+                    reason=f"Divergenz {div:.2f} >= {self.DIVERGENCE_CRIT:.2f} ({len(spatial.persons)} Personen).",
                     enu_m=hotspot_enu,
-                    metrics={"divergence": round(div, 3)},
+                    metrics={"divergence": round(div, 3), "persons": len(spatial.persons)},
                     ts_wall=spatial.ts_wall,
                 )
             )
