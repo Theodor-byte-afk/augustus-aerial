@@ -7,8 +7,8 @@ anderen Bereich etwas brauchen. Erledigtes nach unten in „Erledigt“ verschie
 
 | Datum | Von | An | Datei / Thema | Was & warum | Status |
 |---|---|---|---|---|---|
-| 2026-12-21 | Review | **Agent 1 (Wahrnehmung)** | `augustus/perception/`, `training/` | **Prio 5 – Dichte Menge (APGCC/P2PNet + SAHI-Kacheln):** Höhere Erfassungsquote in der hinteren dichten Budengasse; Lichterketten-Fehlalarme prüfen/filtern; mehr Fahrzeug-Klassen-Recall. | offen |
-| 2026-12-21 | Review | **Agent 2 (Lagebild)** | `augustus/spatial/projector.py` | **Prio 6 – Frame-Rate-Tracking (21 FPS Propagation):** Zwischen KI-Ticks (4–6 Hz) Positionen pro Video-Frame weiterschätzen, um ID-Churn bei langen Läufen weiter zu senken. | offen |
+| 2026-12-21 | Review 2 | **Agent 1 (Wahrnehmung)** | `augustus/perception/`, `training/` | **Prio 5 – Dichte Menge (APGCC/P2PNet + SAHI-Kacheln):** Erfassungsquote hinten in der Budengasse von ~150 auf 250–300 Personen steigern; Fahrzeug-Recall auf 3D-LKW/Van/PKW verbessern. | offen |
+| 2026-12-21 | Review 2 | **Agent 2 (Lagebild)** | `augustus/spatial/projector.py` | **Prio 6 – Frame-Rate-Tracking (21 FPS Propagation):** Zwischen KI-Ticks (4–6 Hz) Positionen pro Video-Frame weiterschätzen, um ID-Churn bei langen Läufen zu minimieren. | offen |
 
 ## Schnittstellen (verbindlich)
 

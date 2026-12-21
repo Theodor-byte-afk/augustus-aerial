@@ -140,10 +140,16 @@ class AlertProposal:
     metrics: Dict[str, Any] = field(default_factory=dict)
     ts_wall: float = field(default_factory=time.time)
     status: str = "pending"  # pending | approved | dismissed
+    event_key: str = ""
+    decided_by: str = ""
+    decided_at: str = ""
+    dispatched_to: str = ""
+    updated_count: int = 1
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.proposal_id,
+            "event_key": self.event_key or self.rule_id,
             "rule_id": self.rule_id,
             "severity": self.severity,
             "title": self.title,
@@ -152,6 +158,10 @@ class AlertProposal:
             "metrics": self.metrics,
             "ts_wall": round(self.ts_wall, 2),
             "status": self.status,
+            "decided_by": self.decided_by,
+            "decided_at": self.decided_at,
+            "dispatched_to": self.dispatched_to,
+            "updated_count": int(self.updated_count),
         }
 
 
