@@ -170,6 +170,11 @@ class SituationSnapshot:
     stop_and_go_index: float = 0.0
     risk_level: str = "NORMAL"  # NORMAL | ERHOEHT | KRITISCH
     depth_calib_source: str = "default"
+    is_calibrated: bool = False
+    hotspot_enu: Tuple[float, float] = (0.0, 0.0)
+    hotspot_uv: Optional[Tuple[float, float]] = None
+    hotspot_persons: int = 0
+    active_alerts: List[Dict[str, Any]] = field(default_factory=list)
     proposals: List[AlertProposal] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -179,12 +184,17 @@ class SituationSnapshot:
             "person_count": self.person_count,
             "moving_count": self.moving_count,
             "max_density_pm2": round(self.max_density_pm2, 2),
+            "is_calibrated": bool(self.is_calibrated),
+            "hotspot_enu": [round(self.hotspot_enu[0], 2), round(self.hotspot_enu[1], 2)],
+            "hotspot_uv": [round(self.hotspot_uv[0], 4), round(self.hotspot_uv[1], 4)] if self.hotspot_uv else None,
+            "hotspot_persons": int(self.hotspot_persons),
             "helbing_pressure": round(self.helbing_pressure, 3),
             "divergence": round(self.divergence, 3),
             "counterflow_ratio": round(self.counterflow_ratio, 3),
             "stop_and_go_index": round(self.stop_and_go_index, 3),
             "risk_level": self.risk_level,
             "depth_calib_source": self.depth_calib_source,
+            "active_alerts": list(self.active_alerts),
             "proposals": [p.to_dict() for p in self.proposals],
         }
 
