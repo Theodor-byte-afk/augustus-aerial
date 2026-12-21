@@ -56,6 +56,9 @@ class AugustusV2Runtime:
         self._frame_cond = threading.Condition(self._lock)
 
         self._latest_sf: Any = None
+        self._latest_sim_pf: Any = None
+        self._latest_sim_gt: Dict[str, Any] = {}
+        self._sim: Any = None
         self._latest_seq = 0
         self._latest_jpeg: Optional[bytes] = None
         self._jpeg_seq = 0
@@ -67,6 +70,58 @@ class AugustusV2Runtime:
         self._proposals: Dict[str, AlertProposal] = {}
         self._t_disp: Optional[threading.Thread] = None
         self._t_ai: Optional[threading.Thread] = None
+
+    def start_simulation(self, scenario: str = "engpass_stau") -> Dict[str, Any]:
+        from augustus.sim.crowd_sim import CrowdSim3D
+
+        sim = CrowdSim3D(scenario=scenario)
+        with self._lock:
+            self._sim = sim
+            self._latest_sim_pf = None
+            self._latest_sim_gt = {}
+            self._proposals.clear()
+        self.spatial.laser_calibrator.reset()
+        self.spatial._tracks.clear()
+        self.spatial.map3d.clear_all(source_label=f"sim:{sim.scenario}")
+        self.spatial.map3d.apply_ai_reconstructed_blocks(sim.static_blocks, meta={"source": f"jupedsim:{sim.scenario}"})
+        self.situation.physics.reset()
+        return {"ok": True, "scenario": sim.scenario, "home_gps": [sim.home_lat, sim.home_lon]}
+
+    def stop_simulation(self) -> Dict[str, Any]:
+        with self._lock:
+            self._sim = None
+            self._latest_sim_pf = None
+            self._latest_sim_gt = {}
+            self._proposals.clear()
+        self.spatial.laser_calibrator.reset()
+        self.spatial._tracks.clear()
+        self.spatial.map3d.clear_all(source_label="live_video")
+        self.situation.physics.reset()
+        return {"ok": True, "mode": "video"}
+
+    def get_sim_metrics(self) -> Dict[str, Any]:
+        with self._lock:
+            gt = dict(self._latest_sim_gt)
+            sp = self._last_spatial
+            sit = self._last_situation
+            active = self._sim is not None
+        if not active or not gt:
+            return {"active": False}
+        est_p = sit.person_count
+        gt_p = int(gt.get("gt_visible_heads", gt.get("gt_persons", 0)))
+        true_s = float(gt.get("true_depth_scale", 1.75))
+        est_s = float(sp.depth_scale) if sp is not None else 1.0
+        return {
+            "active": True,
+            **gt,
+            "est_persons": est_p,
+            "count_abs_err": abs(est_p - gt_p),
+            "est_max_density_pm2": sit.max_density_pm2,
+            "est_depth_scale": round(est_s, 3),
+            "depth_scale_err": round(abs(est_s - true_s), 3),
+            "depth_calib_source": sit.depth_calib_source,
+            "risk_level": sit.risk_level,
+        }
 
     @staticmethod
     def _resolve_video(video_path: Optional[Path]) -> Optional[Path]:
@@ -134,20 +189,32 @@ class AugustusV2Runtime:
     def _display_loop(self) -> None:
         frames = 0
         t0 = time.monotonic()
-        target_dt = 1.0 / 25.0
+        target_dt = 1.0 / 22.0
         while self.running:
             lt0 = time.monotonic()
-            if self.sensor is None:
-                time.sleep(0.1)
-                continue
-            sf = self.sensor.read_frame()
-            if sf is None:
-                time.sleep(0.05)
-                continue
-            with self._cap_cond:
-                self._latest_sf = sf
-                self._latest_seq += 1
-                self._cap_cond.notify_all()
+            with self._lock:
+                active_sim = self._sim
+            if active_sim is not None:
+                sf, sim_pf, sim_gt = active_sim.step(substeps=2)
+                with self._cap_cond:
+                    self._latest_sf = sf
+                    self._latest_sim_pf = sim_pf
+                    self._latest_sim_gt = sim_gt
+                    self._latest_seq += 1
+                    self._cap_cond.notify_all()
+            else:
+                if self.sensor is None:
+                    time.sleep(0.1)
+                    continue
+                sf = self.sensor.read_frame()
+                if sf is None:
+                    time.sleep(0.05)
+                    continue
+                with self._cap_cond:
+                    self._latest_sf = sf
+                    self._latest_sim_pf = None
+                    self._latest_seq += 1
+                    self._cap_cond.notify_all()
 
             disp = self._render_overlay(sf.frame_bgr)
             ok, buf = cv2.imencode(".jpg", disp, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
@@ -178,9 +245,10 @@ class AugustusV2Runtime:
                 if not self.running or self._latest_sf is None:
                     continue
                 sf = self._latest_sf
+                sim_pf = self._latest_sim_pf
                 last_seq = self._latest_seq
 
-            pf = self.perception.process(sf)
+            pf = sim_pf if sim_pf is not None else self.perception.process(sf)
             sp = self.spatial.project(pf)
             work = cv2.resize(sf.frame_bgr, (640, 360), interpolation=cv2.INTER_AREA)
             sit = self.situation.evaluate(sp, work_bgr=work, pose_counts=pf.pose_result.get("counts"))
@@ -257,6 +325,17 @@ V2_DASHBOARD_HTML = """<!doctype html>
     <div class="card">
       <h3>Lage-Kennzahlen (Schicht 4)</h3>
       <div class="kv" id="metricsBox">Lädt...</div>
+    </div>
+    <div class="card">
+      <h3>3D-Simulation (JuPedSim + GPS + Laser)</h3>
+      <div class="kv" id="simBox">Modus: Live-Video</div>
+      <div class="row">
+        <button class="btn" onclick="startSim('engpass_stau')">ENGPASS-STAU</button>
+        <button class="btn" onclick="startSim('gegenstrom')">GEGENSTROM</button>
+        <button class="btn" onclick="startSim('panik_flucht')">PANIK-FLUCHT</button>
+        <button class="btn" onclick="startSim('normallage')">NORMALLAGE</button>
+        <button class="btn" onclick="stopSim()">LIVE-VIDEO</button>
+      </div>
     </div>
     <div class="card">
       <h3>Sensorik &amp; Laser-Eichung (Schicht 1 &amp; 3)</h3>
@@ -357,6 +436,13 @@ function render3d(){
     ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
   }
   const cs = m3.data.cs || 2.0;
+  for(const b of (m3.data.S?.b || [])){
+    const [_id, kind, e, n, z0, w, l, h, yaw] = b;
+    let tc = '#283546', sc2 = '#19222f', st = 'rgba(138,151,166,0.36)';
+    if(kind === 'stall'){ tc = '#523d2d'; sc2 = '#36271c'; st = 'rgba(251,191,36,0.45)'; }
+    else if(kind === 'tree'){ tc = '#1d4d34'; sc2 = '#133322'; st = 'rgba(52,211,153,0.45)'; }
+    drawBox(ctx, e, n, z0, w, l, h, tc, sc2, st, cx, cy, sc, yaw || 0);
+  }
   for(const row of (m3.data.D?.c || [])){
     const [ix, iy, dens] = row;
     const col = dens >= 4.0 ? 'rgba(248,113,113,0.82)' : dens >= 2.5 ? 'rgba(251,191,36,0.78)' : 'rgba(63,213,232,0.65)';
@@ -421,7 +507,30 @@ async function loadBriefing(){
   const b = await r.json();
   document.getElementById('briefingBox').textContent = b.summary_de;
 }
-setInterval(() => { poll(); poll3d(); }, 1000); poll();
+async function startSim(sc){
+  await fetch('/api/v2/sim/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({scenario:sc})});
+  poll(); poll3d();
+}
+async function stopSim(){
+  await fetch('/api/v2/sim/stop', {method:'POST'});
+  poll(); poll3d();
+}
+async function pollSim(){
+  try{
+    const r = await fetch('/api/v2/sim/metrics');
+    const g = await r.json();
+    const box = document.getElementById('simBox');
+    if(!box) return;
+    if(!g.active){ box.textContent = 'Modus: Live-Video'; return; }
+    box.innerHTML =
+      `Szenario: ${String(g.scenario||'').toUpperCase()} (${g.sim_time_s}s)<br>`+
+      `GT: ${g.gt_persons} P · Gemessen: ${g.est_persons} P (MAE ${g.count_abs_err})<br>`+
+      `Dichte GT: ${g.gt_max_density_pm2} vs. ${g.est_max_density_pm2}/m²<br>`+
+      `Laser-Skala: ${g.est_depth_scale} (Soll ${g.true_depth_scale})<br>`+
+      `GPS Hotspot: ${g.gt_hotspot_gps?.[0]}, ${g.gt_hotspot_gps?.[1]}`;
+  }catch(e){}
+}
+setInterval(() => { poll(); poll3d(); pollSim(); }, 1000); poll(); pollSim();
 </script></body></html>"""
 
 
@@ -489,6 +598,20 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
             snap = rt._last_situation
         brief = rt.advisor.brief(snap, allow_cloud=allow_cloud)
         return jsonify(brief.to_dict())
+
+    @app.route("/api/v2/sim/start", methods=["POST"])
+    def api_sim_start():
+        data = request.get_json(silent=True) or {}
+        scenario = str(data.get("scenario") or "engpass_stau")
+        return jsonify(rt.start_simulation(scenario=scenario))
+
+    @app.route("/api/v2/sim/stop", methods=["POST"])
+    def api_sim_stop():
+        return jsonify(rt.stop_simulation())
+
+    @app.route("/api/v2/sim/metrics", methods=["GET"])
+    def api_sim_metrics():
+        return jsonify(rt.get_sim_metrics())
 
     @app.route("/api/v2/stream", methods=["GET"])
     def api_stream():
