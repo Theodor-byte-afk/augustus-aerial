@@ -72,11 +72,14 @@ class AugustusV2Runtime:
         self.running = False
         self.heatmap_enabled = True
         self.pointcloud_enabled = True
-        self.debug_ids_enabled = False
-        self.pose_check_enabled = False
+        self.debug_ids_enabled = True
+        self.pose_check_enabled = True
+        self.coupled_skeleton_only = True
         self._sensor_epoch = 0
         self._fast_pose: Any = None
         self._fast_pose_loaded = False
+        self._live_pose_next_id = 1
+        self._live_pose_tracks: Dict[int, Dict[str, Any]] = {}
         self._reolink_cred: Optional[Tuple[str, str, str]] = None
         self._lock = threading.Lock()
         self._cap_cond = threading.Condition(self._lock)
@@ -285,7 +288,10 @@ class AugustusV2Runtime:
             self._world_rig = None
             self._laser_meta = []
             self._reolink_cred = ptz_cred
-            self.pose_check_enabled = True  # Live-Kamera startet direkt mit 24-Hz-Skelett-Tracking!
+            self.pose_check_enabled = True
+            self.debug_ids_enabled = True
+            self._live_pose_tracks.clear()
+            self._live_pose_next_id = 1
             self.sensor = new_sensor
             self.video_path = None
             self.spatial.laser_calibrator.reset()
@@ -479,7 +485,7 @@ class AugustusV2Runtime:
                 cv2.rectangle(disp, (x1, ty - 15), (min(dw - 2, x1 + len(lbl_v) * 7 + 10), ty + 3), (11, 15, 20), -1)
                 cv2.putText(disp, lbl_v, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col_v, 1, cv2.LINE_AA)
 
-        # 4) 24-Hz Live-Skelett-Pass (yolo11n_pose_480.onnx, ~6.7 ms Vollbild!) wenn SKELETTE ANZEIGEN aktiv ist!
+        # 4) 24-Hz Live-Skelett + Punkt 1:1 Tracker (immer 1 Punkt #k <-> 1 Skelett #k mit fester Track-ID!)
         _SKELETON_EDGES = (
             (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
             (5, 11), (6, 12), (11, 12),
@@ -487,6 +493,8 @@ class AugustusV2Runtime:
             (0, 5), (0, 6), (0, 1), (0, 2), (1, 3), (2, 4),
         )
         show_skels = bool(self.pose_check_enabled)
+        coupled_only = bool(self.coupled_skeleton_only)
+        now_lp = time.monotonic()
         live_skels: List[Dict[str, Any]] = []
         if show_skels:
             fp = self._get_fast_pose()
@@ -497,23 +505,67 @@ class AugustusV2Runtime:
                 except Exception:
                     live_skels = []
 
-        # Zeichne Live-24Hz-Skelette direkt auf Vollbild (verfolgt Arme, Hände & Kopf verzögerungsfrei!)
-        drawn_track_ids = set()
-        if show_skels and live_skels:
-            for idx_s, sk in enumerate(live_skels):
+        # Stabiler 24-Hz-Hungarian-ID-Tracker für (Kopf-Punkt #k + Skelett #k) -> feste Nummer bleibt auf derselben Person!
+        if show_skels:
+            from augustus.spatial.projector import _fast_optimal_assign
+
+            obs_lp = []
+            for sk in live_skels:
                 kpts = sk.get("kpts_norm") or []
                 if len(kpts) < 17:
                     continue
                 su, sv = SpatialProjector._extract_skeleton_head_uv(sk)
-                # Zuordnung zur nächsten bestehenden Track-ID #k (gleiche Nummer für Punkt & Skelett!)
-                tid_match = idx_s + 1
-                if sp is not None and sp.persons:
-                    best_p = min(sp.persons, key=lambda p: (p.u_norm - su) ** 2 + (p.v_norm - sv) ** 2)
-                    if ((best_p.u_norm - su) ** 2 + (best_p.v_norm - sv) ** 2) <= (0.08 ** 2):
-                        tid_match = best_p.track_id
-                        drawn_track_ids.add(tid_match)
-                posture_s = str(sk.get("posture") or "normal")
-                sk_col = (70, 80, 248) if posture_s == "lying" else (80, 255, 175)
+                obs_lp.append((su, sv, kpts, str(sk.get("posture") or "normal")))
+
+            ltids = list(self._live_pose_tracks.keys())
+            m_t, m_o = set(), set()
+            if ltids and obs_lp:
+                cost_lp = np.full((len(ltids), len(obs_lp)), 1e6, dtype=np.float64)
+                for ri, tid in enumerate(ltids):
+                    tr = self._live_pose_tracks[tid]
+                    for ci, (su, sv, _, _) in enumerate(obs_lp):
+                        d_uv = ((su - tr["u"]) ** 2 + (sv - tr["v"]) ** 2) ** 0.5
+                        if d_uv <= 0.14:
+                            cost_lp[ri, ci] = d_uv / 0.14
+                for ri, ci in _fast_optimal_assign(cost_lp, max_cost=1.0):
+                    tid = ltids[ri]
+                    su, sv, kpts, post = obs_lp[ci]
+                    tr = self._live_pose_tracks[tid]
+                    tr["u"] = 0.25 * tr["u"] + 0.75 * su
+                    tr["v"] = 0.25 * tr["v"] + 0.75 * sv
+                    tr["kpts"] = kpts
+                    tr["posture"] = post
+                    tr["ts"] = now_lp
+                    tr["hits"] += 1
+                    m_t.add(tid)
+                    m_o.add(ci)
+
+            # Abgelaufene 24-Hz-Tracks nach 1.0s ohne Skelett entfernen
+            for tid in list(self._live_pose_tracks.keys()):
+                if tid not in m_t and (now_lp - float(self._live_pose_tracks[tid]["ts"])) > 1.0:
+                    del self._live_pose_tracks[tid]
+
+            # Neue 24-Hz-Tracks anlegen
+            for ci, (su, sv, kpts, post) in enumerate(obs_lp):
+                if ci in m_o:
+                    continue
+                tid_new = self._live_pose_next_id
+                self._live_pose_next_id += 1
+                self._live_pose_tracks[tid_new] = {
+                    "u": su,
+                    "v": sv,
+                    "kpts": kpts,
+                    "posture": post,
+                    "ts": now_lp,
+                    "hits": 1,
+                }
+
+            # Zeichne jedes 1:1 gekoppelte Paar: Skelett #k + Kopf-Punkt #k + feste Nummer #k!
+            for tid, tr in self._live_pose_tracks.items():
+                if (now_lp - float(tr["ts"])) > 0.35:
+                    continue
+                kpts = tr["kpts"]
+                sk_col = (70, 80, 248) if tr["posture"] == "lying" else (80, 255, 175)
                 for a_i, b_i in _SKELETON_EDGES:
                     if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
                         p1 = (int(round(float(kpts[a_i][0]) * dw)), int(round(float(kpts[a_i][1]) * dh)))
@@ -522,21 +574,19 @@ class AugustusV2Runtime:
                 for kp in kpts:
                     if float(kp[2]) >= 0.25:
                         cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 3, sk_col, -1, cv2.LINE_AA)
-                # Kopf-Punkt #k direkt auf Nase/Kopf des 24-Hz-Skeletts
-                hx_px, hy_px = int(round(su * dw)), int(round(sv * dh))
-                cv2.circle(disp, (hx_px, hy_px), 4, (63, 213, 232), -1, cv2.LINE_AA)
+                hx_px, hy_px = int(round(float(tr["u"]) * dw)), int(round(float(tr["v"]) * dh))
+                cv2.circle(disp, (hx_px, hy_px), 5, (63, 213, 232), -1, cv2.LINE_AA)
                 if dbg_ids:
-                    lbl_s = f"#{tid_match}"
-                    cv2.putText(disp, lbl_s, (min(dw - 30, hx_px + 6), max(56, hy_px - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (8, 10, 14), 2, cv2.LINE_AA)
-                    cv2.putText(disp, lbl_s, (min(dw - 30, hx_px + 6), max(56, hy_px - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, sk_col, 1, cv2.LINE_AA)
+                    lbl_s = f"#{tid}"
+                    lx, ly = min(dw - 34, hx_px + 7), max(56, hy_px - 5)
+                    cv2.putText(disp, lbl_s, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (8, 10, 14), 2, cv2.LINE_AA)
+                    cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (63, 213, 232), 1, cv2.LINE_AA)
 
-        # Einheitliche Schleife über sp.persons: Punkt #k für alle Personen (inkl. Fernbereich ohne Skelett!)
-        if pc_on and sp is not None:
+        # Weitere reine Kopfpunkte ohne Skelett NUR wenn 1:1 Skelett-Pflicht AUS ist
+        if pc_on and (not coupled_only) and sp is not None:
             placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
                 if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
-                    continue
-                if p.track_id in drawn_track_ids:
                     continue
                 px = int(round(p.u_norm * dw))
                 py = int(round(p.v_norm * dh))
@@ -777,8 +827,9 @@ V2_DASHBOARD_HTML = """<!doctype html>
         <button class="btn active" id="tabLive" onclick="setView('live')">LIVE-FEED &amp; HEATMAP</button>
         <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
         <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">POINTCLOUD: AN</button>
-        <button class="btn" id="btnDbgIds" onclick="toggleOpt('debug_ids')">DEBUG-IDS: AUS</button>
-        <button class="btn" id="btnPose" onclick="toggleOpt('pose_check')">SKELETTE ANZEIGEN: AUS</button>
+        <button class="btn active" id="btnDbgIds" onclick="toggleOpt('debug_ids')">TRACK-IDS: AN</button>
+        <button class="btn active" id="btnPose" onclick="toggleOpt('pose_check')">SKELETTE 24HZ: AN</button>
+        <button class="btn active" id="btnCoup" onclick="toggleOpt('coupled_only')">1:1 SKELETT-PFLICHT: AN</button>
       </div>
       <span id="topStatus">INITIALISIERE...</span>
     </div>
@@ -1054,9 +1105,11 @@ async function toggleOpt(key){
   const bPc = document.getElementById('btnPc');
   const bId = document.getElementById('btnDbgIds');
   const bPo = document.getElementById('btnPose');
+  const bCo = document.getElementById('btnCoup');
   if(bPc){ bPc.textContent = 'POINTCLOUD: ' + (d.pointcloud ? 'AN' : 'AUS'); bPc.classList.toggle('active', !!d.pointcloud); }
-  if(bId){ bId.textContent = 'DEBUG-IDS: ' + (d.debug_ids ? 'AN' : 'AUS'); bId.classList.toggle('active', !!d.debug_ids); }
-  if(bPo){ bPo.textContent = 'SKELETTE ANZEIGEN: ' + (d.pose_check ? 'AN' : 'AUS'); bPo.classList.toggle('active', !!d.pose_check); }
+  if(bId){ bId.textContent = 'TRACK-IDS: ' + (d.debug_ids ? 'AN' : 'AUS'); bId.classList.toggle('active', !!d.debug_ids); }
+  if(bPo){ bPo.textContent = 'SKELETTE 24HZ: ' + (d.pose_check ? 'AN' : 'AUS'); bPo.classList.toggle('active', !!d.pose_check); }
+  if(bCo){ bCo.textContent = '1:1 SKELETT-PFLICHT: ' + (d.coupled_only ? 'AN' : 'AUS'); bCo.classList.toggle('active', !!d.coupled_only); }
 }
 async function injectLaser(){
   await fetch('/api/v2/laser', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({points:[{u_norm:0.5,v_norm:0.65,distance_m:22.0,quality:1.0}]})});
@@ -1278,12 +1331,15 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
                 rt.debug_ids_enabled = not rt.debug_ids_enabled
             elif t == "pose_check":
                 rt.pose_check_enabled = not rt.pose_check_enabled
+            elif t == "coupled_only":
+                rt.coupled_skeleton_only = not rt.coupled_skeleton_only
             elif t == "heatmap":
                 rt.heatmap_enabled = not rt.heatmap_enabled
             out = {
                 "pointcloud": rt.pointcloud_enabled,
                 "debug_ids": rt.debug_ids_enabled,
                 "pose_check": rt.pose_check_enabled,
+                "coupled_only": rt.coupled_skeleton_only,
                 "heatmap": rt.heatmap_enabled,
             }
         return jsonify(out)
