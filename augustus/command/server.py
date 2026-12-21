@@ -504,7 +504,8 @@ class AugustusV2Runtime:
                 cv2.rectangle(disp, (x1, ty - 15), (min(dw - 2, x1 + len(lbl_v) * 7 + 10), ty + 3), (11, 15, 20), -1)
                 cv2.putText(disp, lbl_v, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col_v, 1, cv2.LINE_AA)
 
-        # 4) 24-Hz Live-Skelett + Punkt 1:1 Tracker (immer 1 Punkt #k <-> 1 Skelett #k mit fester Track-ID!)
+        # 4) 24-Hz Live-Skelett im Display-Loop NUR beim 6.7-ms-480px-Modell (Live-Reolink)!
+        #    Bei Weitwinkel-Videos (960px Pose) kommen die Skelette asynchron aus dem KI-Thread -> Video bleibt bei 24 FPS!
         _SKELETON_EDGES = (
             (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
             (5, 11), (6, 12), (11, 12),
@@ -514,15 +515,19 @@ class AugustusV2Runtime:
         show_skels = bool(self.pose_check_enabled)
         coupled_only = bool(self.coupled_skeleton_only)
         now_lp = time.monotonic()
+        is_live_cam = isinstance(self.sensor, RtspCameraSensor)
         live_skels: List[Dict[str, Any]] = []
         if show_skels:
-            fp, p_conf = self._get_active_pose_model()
-            if fp is not None:
-                try:
-                    res_fp = fp.analyze_roi(disp, roi_norm=(0.0, 0.0, 1.0, 1.0), conf_thresh=p_conf)
-                    live_skels = res_fp.get("skeletons") or []
-                except Exception:
-                    live_skels = []
+            if is_live_cam:
+                fp, p_conf = self._get_active_pose_model()
+                if fp is not None:
+                    try:
+                        res_fp = fp.analyze_roi(disp, roi_norm=(0.0, 0.0, 1.0, 1.0), conf_thresh=p_conf)
+                        live_skels = res_fp.get("skeletons") or []
+                    except Exception:
+                        live_skels = []
+            elif pf is not None and pf.pose_result:
+                live_skels = pf.pose_result.get("skeletons") or []
 
         # Stabiler 24-Hz-Hungarian-ID-Tracker für (Kopf-Punkt #k + Skelett #k) -> feste Nummer bleibt auf derselben Person!
         if show_skels:
@@ -601,14 +606,18 @@ class AugustusV2Runtime:
                     cv2.putText(disp, lbl_s, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (8, 10, 14), 2, cv2.LINE_AA)
                     cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (63, 213, 232), 1, cv2.LINE_AA)
 
-        # Weitere reine Kopfpunkte ohne Skelett NUR wenn 1:1 Skelett-Pflicht AUS ist
+        # Weitere reine Kopfpunkte mit 24-FPS-Zwischenbild-Extrapolation (gleiten flüssig zwischen KI-Ticks!)
         if pc_on and (not coupled_only) and sp is not None:
+            dt_ext = max(0.0, min(0.30, time.time() - float(sp.ts_wall)))
             placed_lbls: List[Tuple[int, int]] = []
             for p in sp.persons:
                 if p.hits < 2 or (p.state == "coasting" and (p.hits < 3 or p.missed_s > 1.4)):
                     continue
-                px = int(round(p.u_norm * dw))
-                py = int(round(p.v_norm * dh))
+                tr_raw = self.spatial._tracks.get(p.track_id)
+                u_draw = p.u_norm + (float(tr_raw.get("vu", 0.0)) * dt_ext if tr_raw else 0.0)
+                v_draw = p.v_norm + (float(tr_raw.get("vv", 0.0)) * dt_ext if tr_raw else 0.0)
+                px = int(round(max(0.0, min(1.0, u_draw)) * dw))
+                py = int(round(max(0.0, min(1.0, v_draw)) * dh))
                 spd = (p.vx_ms ** 2 + p.vy_ms ** 2) ** 0.5
                 col = (70, 80, 248) if p.posture == "lying" else ((145, 175, 110) if p.state == "coasting" else ((80, 255, 130) if spd >= 0.40 else (232, 213, 63)))
                 cv2.circle(disp, (px, py), 2, col, -1, cv2.LINE_AA)
@@ -729,8 +738,9 @@ class AugustusV2Runtime:
                 epoch_start = self._sensor_epoch
                 use_models = self._sim_use_models
                 prev_density = float(self._last_situation.max_density_pm2)
-                # Wenn 24-Hz-Fast-Pose im Display-Loop aktiv ist, muss der schwere 960px-Pose nicht doppelt bremsen!
-                pose_trig = bool(self.pose_check_enabled and self._fast_pose is None)
+                # Bei Weitwinkel-Videos läuft 960px-Pose asynchron im KI-Thread (kein Bremsen des 24-FPS-Displays!);
+                # bei Live-Reolink übernimmt 480px-Pose (6.7ms) direkt im 24-FPS-Display!
+                pose_trig = bool(self.pose_check_enabled and not isinstance(self.sensor, RtspCameraSensor))
             if sim_pf is not None and not use_models:
                 pf = sim_pf
             else:
