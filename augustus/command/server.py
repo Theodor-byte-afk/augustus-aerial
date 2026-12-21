@@ -596,23 +596,28 @@ class AugustusV2Runtime:
                     continue
                 kpts = tr["kpts"]
                 is_med = tr["posture"] in ("lying", "slumped", "helper_circle")
-                sk_col = (70, 80, 248) if tr["posture"] == "lying" else ((40, 175, 250) if is_med else (80, 255, 175))
+                sk_col = (68, 68, 239) if tr["posture"] == "lying" else ((36, 158, 245) if is_med else (218, 198, 72))
                 for a_i, b_i in _SKELETON_EDGES:
                     if float(kpts[a_i][2]) >= 0.25 and float(kpts[b_i][2]) >= 0.25:
                         p1 = (int(round(float(kpts[a_i][0]) * dw)), int(round(float(kpts[a_i][1]) * dh)))
                         p2 = (int(round(float(kpts[b_i][0]) * dw)), int(round(float(kpts[b_i][1]) * dh)))
-                        cv2.line(disp, p1, p2, sk_col, 3 if is_med else 2, cv2.LINE_AA)
+                        cv2.line(disp, p1, p2, sk_col, 3 if is_med else 1, cv2.LINE_AA)
                 for kp in kpts:
                     if float(kp[2]) >= 0.25:
-                        cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 3, sk_col, -1, cv2.LINE_AA)
+                        cv2.circle(disp, (int(round(float(kp[0]) * dw)), int(round(float(kp[1]) * dh))), 2 if not is_med else 3, sk_col, -1, cv2.LINE_AA)
                 hx_px, hy_px = int(round(float(tr["u"]) * dw)), int(round(float(tr["v"]) * dh))
-                cv2.circle(disp, (hx_px, hy_px), 5, sk_col if is_med else (63, 213, 232), -1, cv2.LINE_AA)
+                cv2.circle(disp, (hx_px, hy_px), 4 if not is_med else 5, sk_col if is_med else (232, 213, 63), -1, cv2.LINE_AA)
                 if dbg_ids or is_med:
-                    tag_m = " LIEGEND!" if tr["posture"] == "lying" else (" NOTFALL/HELFER" if is_med else "")
+                    tag_m = " LIEGEND" if tr["posture"] == "lying" else (" NOTFALL" if is_med else "")
                     lbl_s = f"#{tid}{tag_m}"
-                    lx, ly = min(dw - 130, hx_px + 7), max(56, hy_px - 5)
-                    cv2.putText(disp, lbl_s, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (8, 10, 14), 2, cv2.LINE_AA)
-                    cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.50, sk_col if is_med else (63, 213, 232), 1, cv2.LINE_AA)
+                    lx, ly = min(dw - 120, hx_px + 8), max(28, hy_px - 6)
+                    if is_med:
+                        (tw, th), _ = cv2.getTextSize(lbl_s, cv2.FONT_HERSHEY_SIMPLEX, 0.44, 1)
+                        cv2.rectangle(disp, (lx - 4, ly - th - 4), (lx + tw + 5, ly + 4), (24, 24, 145) if tr["posture"] == "lying" else (24, 95, 165), -1)
+                        cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (245, 247, 250), 1, cv2.LINE_AA)
+                    else:
+                        cv2.putText(disp, lbl_s, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (8, 10, 14), 2, cv2.LINE_AA)
+                        cv2.putText(disp, lbl_s, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (232, 213, 63), 1, cv2.LINE_AA)
 
         # Weitere reine Kopfpunkte mit 24-FPS-Zwischenbild-Extrapolation (gleiten flüssig zwischen KI-Ticks!)
         if pc_on and (not coupled_only) and sp is not None:
@@ -647,37 +652,7 @@ class AugustusV2Runtime:
                 cv2.circle(disp, (lx, ly), 3, c_lrf, 1, cv2.LINE_AA)
                 cv2.putText(disp, f"LRF {lm['distance_m']:.1f}m", (lx + 6, ly - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.34, c_lrf, 1, cv2.LINE_AA)
 
-        # 6) Ehrliches Leitstand-HUD (keine falschen m²-Werte wenn unkalibriert!)
-        dens_txt = (
-            f"MAX-DICHTE:{sit.max_density_pm2:.1f}/m2"
-            if sit.is_calibrated
-            else f"DICHTE:UNKALIBRIERT (~{sit.hotspot_persons}P/Zelle)"
-        )
-        cal_txt = sit.depth_calib_source.upper() if sit.is_calibrated else "UNKALIBRIERT"
-        hud = (
-            f"AUGUSTUS v2 | VID {self._display_fps:.0f} FPS · KI {self._ai_hz:.1f} Hz | "
-            f"PERS:{sit.person_count} · {dens_txt} · CALIB:{cal_txt} · LAGE:{sit.risk_level}"
-        )
-        cv2.rectangle(disp, (0, 0), (dw, 26), (11, 15, 20), -1)
-        cv2.putText(disp, hud, (10, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (232, 237, 242), 1, cv2.LINE_AA)
-
-        # 7) 3-stufiges Alarmbanner: GELB = Vorschlag (wartet auf Mensch) -> ROT = erst nach Freigabe!
-        approved_props = [p for p in props_snap if p.status == "approved"]
-        pending_props = [p for p in props_snap if p.status == "pending"]
-        if approved_props:
-            ap = approved_props[-1]
-            banner = f"BESTAETIGTER ALARM: {ap.title}  |  FREIGEGEBEN: {ap.decided_by} ({ap.decided_at}) -> {ap.dispatched_to}"
-            cv2.rectangle(disp, (0, 26), (dw, 50), (28, 22, 130), -1)
-            cv2.putText(disp, banner[:122], (10, 43), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (140, 165, 255), 1, cv2.LINE_AA)
-        elif sit.active_alerts or pending_props:
-            if sit.active_alerts:
-                a0 = sit.active_alerts[0]
-                banner = f"VORSCHLAG (WARTET AUF FREIGABE): {a0.get('what', '')}  |  ORT: {a0.get('where', '')}  |  SEIT {float(a0.get('since_s', 0.0)):.0f}s"
-            else:
-                pp = pending_props[-1]
-                banner = f"VORSCHLAG (WARTET AUF FREIGABE): {pp.title}"
-            cv2.rectangle(disp, (0, 26), (dw, 50), (18, 72, 115), -1)
-            cv2.putText(disp, banner[:122], (10, 43), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (85, 215, 255), 1, cv2.LINE_AA)
+        # 6) Sauberes Videobild ohne eingebrannte OpenCV-Kopfzeilen (HUD & Alarmbanner rendert das HTML-Leitstand-UI scharf!)
         return disp
 
     def _display_loop(self) -> None:
@@ -825,64 +800,138 @@ V2_DASHBOARD_HTML = """<!doctype html>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
+  :root {
+    --bg-0: #080c12;
+    --bg-1: #0e141d;
+    --bg-2: #141c27;
+    --bg-3: #1b2534;
+    --border: #202c3d;
+    --border-hi: #2d3e56;
+    --text-1: #eef2f7;
+    --text-2: #94a3b8;
+    --text-3: #64748b;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --crit: #ef4444;
+    --mono: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
+  }
   * { box-sizing:border-box; }
-  html, body { margin:0; padding:0; width:100%; height:100vh; overflow:hidden; background:#0b0f14; color:#e8edf2; font-family:system-ui,sans-serif; }
-  body { display:grid; grid-template-columns:minmax(0, 1fr) 360px; }
-  .main { display:flex; flex-direction:column; border-right:1px solid #1a222c; min-width:0; min-height:0; height:100vh; }
-  .bar { padding:8px 12px; background:#111720; border-bottom:1px solid #1a222c; display:flex; justify-content:space-between; align-items:center; gap:8px; font-family:monospace; font-size:12px; flex-wrap:wrap; flex-shrink:0; }
-  .cyan { color:#3fd5e8; }
-  .tabs { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
-  .view { flex:1; min-height:0; display:none; align-items:center; justify-content:center; background:#070a0e; overflow:hidden; position:relative; }
+  html, body { margin:0; padding:0; width:100%; height:100vh; overflow:hidden; background:var(--bg-0); color:var(--text-1); font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif; font-size:13px; -webkit-font-smoothing:antialiased; }
+  body { display:grid; grid-template-columns:minmax(0, 1fr) 388px; }
+  .main { display:flex; flex-direction:column; border-right:1px solid var(--border); min-width:0; min-height:0; height:100vh; }
+  .bar { height:52px; padding:0 16px; background:var(--bg-1); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-shrink:0; }
+  .brand { display:flex; align-items:center; gap:9px; font-weight:700; font-size:13.5px; letter-spacing:0.06em; color:var(--text-1); }
+  .live-dot { width:8px; height:8px; border-radius:50%; background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .brand small { font-weight:500; font-size:11px; color:var(--text-3); letter-spacing:0.02em; }
+  .seg { display:inline-flex; background:var(--bg-0); border:1px solid var(--border); border-radius:7px; padding:3px; gap:2px; }
+  .seg .btn { border:none; background:transparent; color:var(--text-2); padding:5px 12px; border-radius:5px; font-family:inherit; font-size:12px; font-weight:600; letter-spacing:0.01em; }
+  .seg .btn:hover { color:var(--text-1); background:rgba(255,255,255,0.04); }
+  .seg .btn.active { background:var(--bg-3); color:var(--text-1); box-shadow:0 1px 2px rgba(0,0,0,0.35); }
+  .bar-right { display:flex; align-items:center; gap:10px; }
+  .status-pill { display:inline-flex; align-items:center; gap:8px; padding:5px 11px; border-radius:999px; font-size:11.5px; font-weight:600; font-family:var(--mono); border:1px solid var(--border-hi); background:var(--bg-2); color:var(--text-1); }
+  .status-pill.normal { border-color:rgba(34,197,94,0.45); background:rgba(34,197,94,0.10); color:#86efac; }
+  .status-pill.erhoeht { border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.12); color:#fcd34d; }
+  .status-pill.kritisch { border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.16); color:#fca5a5; }
+  .menu-wrap { position:relative; }
+  .menu-pop { display:none; position:absolute; top:38px; right:0; width:235px; background:var(--bg-2); border:1px solid var(--border-hi); border-radius:8px; padding:8px; box-shadow:0 14px 32px rgba(0,0,0,0.55); z-index:900; flex-direction:column; gap:5px; }
+  .menu-pop.open { display:flex; }
+  .menu-pop .btn { width:100%; text-align:left; justify-content:space-between; display:flex; padding:7px 10px; font-size:12px; }
+  .view { flex:1; min-height:0; display:none; align-items:center; justify-content:center; background:#05080c; overflow:hidden; position:relative; }
   .view.active { display:flex; }
   .view img { width:100%; height:100%; object-fit:contain; display:block; }
+  .live-banner { position:absolute; top:12px; left:14px; right:14px; z-index:400; display:none; align-items:center; justify-content:space-between; gap:12px; padding:9px 14px; border-radius:8px; backdrop-filter:blur(10px); font-size:12.5px; font-weight:600; box-shadow:0 8px 24px rgba(0,0,0,0.45); }
+  .live-banner.show { display:flex; }
+  .live-banner.warn { background:rgba(30,22,10,0.88); border:1px solid rgba(245,158,11,0.65); color:#fde68a; }
+  .live-banner.crit { background:rgba(42,12,16,0.90); border:1px solid rgba(239,68,68,0.75); color:#fecaca; }
+  .live-meta { position:absolute; bottom:12px; right:14px; z-index:400; padding:5px 10px; border-radius:6px; background:rgba(8,12,18,0.78); backdrop-filter:blur(6px); border:1px solid rgba(255,255,255,0.08); font-family:var(--mono); font-size:11px; color:var(--text-2); }
   #map3dCanvas { width:100%; height:100%; display:block; cursor:grab; }
-  #gpsMap { width:100%; height:100%; background:#0b0f14; z-index:1; }
-  #gpsFallbackCanvas { width:100%; height:100%; display:none; background:#0b0f14; }
+  #gpsMap { width:100%; height:100%; background:var(--bg-0); z-index:1; }
+  #gpsFallbackCanvas { width:100%; height:100%; display:none; background:var(--bg-0); }
   .leaflet-tile-pane { filter: invert(92%) hue-rotate(180deg) brightness(88%) contrast(92%) saturate(75%); }
-  .hud3d { position:absolute; top:10px; left:12px; z-index:500; font-family:monospace; font-size:11.5px; background:rgba(11,15,20,0.86); border:1px solid #223040; padding:5px 9px; border-radius:4px; color:#3fd5e8; }
-  .gps-ctrl { position:absolute; top:10px; right:12px; z-index:500; display:flex; gap:5px; flex-wrap:wrap; background:rgba(11,15,20,0.86); border:1px solid #223040; padding:5px 7px; border-radius:5px; }
-  .gps-legend { position:absolute; bottom:12px; left:12px; z-index:500; display:flex; gap:10px; align-items:center; font-family:monospace; font-size:11px; background:rgba(11,15,20,0.88); border:1px solid #223040; padding:5px 10px; border-radius:4px; color:#cbd5e1; }
-  .dot-lg { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  .hud3d { position:absolute; top:12px; left:14px; z-index:500; font-family:var(--mono); font-size:11.5px; background:rgba(8,12,18,0.86); backdrop-filter:blur(8px); border:1px solid var(--border-hi); padding:6px 11px; border-radius:6px; color:var(--accent); }
+  .gps-ctrl { position:absolute; top:12px; right:14px; z-index:500; display:flex; gap:5px; flex-wrap:wrap; background:rgba(8,12,18,0.86); backdrop-filter:blur(8px); border:1px solid var(--border-hi); padding:5px 7px; border-radius:7px; }
+  .gps-legend { position:absolute; bottom:12px; left:14px; z-index:500; display:flex; gap:12px; align-items:center; font-family:var(--mono); font-size:11px; background:rgba(8,12,18,0.88); backdrop-filter:blur(8px); border:1px solid var(--border-hi); padding:6px 11px; border-radius:6px; color:var(--text-2); }
+  .dot-lg { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:middle; }
   @keyframes gpsPulse { 0% { transform:scale(0.9); opacity:0.95; } 50% { transform:scale(1.45); opacity:0.45; } 100% { transform:scale(0.9); opacity:0.95; } }
-  .gps-help-pin { width:18px; height:18px; border-radius:50%; background:rgba(248,113,113,0.92); border:2px solid #fff; box-shadow:0 0 12px #ef4444; animation:gpsPulse 1.2s infinite; }
-  .gps-warn-pin { width:15px; height:15px; border-radius:50%; background:rgba(251,191,36,0.92); border:2px solid #fff; box-shadow:0 0 10px #f59e0b; animation:gpsPulse 1.4s infinite; }
-  .side { padding:12px; height:100vh; overflow-y:auto; overflow-x:hidden; background:#0f141c; display:flex; flex-direction:column; gap:10px; }
-  .card { background:#151c26; border:1px solid #222d3a; border-radius:6px; padding:10px 12px; flex-shrink:0; }
-  .card h3 { margin:0 0 6px 0; font-size:11px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
-  .kv { font-family:monospace; font-size:12px; line-height:1.55; word-break:break-word; }
-  .btn { background:#1a222c; color:#e8edf2; border:1px solid #2b3847; padding:4px 9px; border-radius:4px; cursor:pointer; font-family:monospace; font-size:11px; }
-  .btn:hover, .btn.active { border-color:#3fd5e8; color:#3fd5e8; }
-  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
-  .prop { border-left:3px solid #f59e0b; padding:6px 8px; margin-bottom:8px; background:#10161f; border-radius:4px; }
-  .prop.approved { border-left-color:#f87171; background:#1c1216; }
-  .prop.dismissed { border-left-color:#475569; opacity:0.65; }
-  .badge { display:inline-block; padding:1px 6px; border-radius:3px; font-size:10px; font-weight:700; letter-spacing:0.05em; }
-  .b-pend { background:#45320c; color:#fbbf24; }
-  .b-appr { background:#4c1518; color:#f87171; }
-  .b-dism { background:#1e293b; color:#94a3b8; }
-  .evlog { height:145px; flex-shrink:0; background:#0d1219; border-top:1px solid #1a222c; padding:8px 12px; overflow-y:auto; font-family:monospace; font-size:11.5px; }
-  .evlog h4 { margin:0 0 5px 0; font-size:10.5px; letter-spacing:0.08em; color:#8a97a6; text-transform:uppercase; }
-  .evrow { padding:2px 0; border-bottom:1px solid #141c26; color:#cbd5e1; }
-  .sidetabs { display:flex; gap:6px; flex-shrink:0; }
-  .sidetabs .btn { flex:1; text-align:center; padding:6px; font-weight:600; }
-  .sidepane { display:none; flex-direction:column; gap:10px; }
+  .gps-help-pin { width:18px; height:18px; border-radius:50%; background:rgba(239,68,68,0.92); border:2px solid #fff; box-shadow:0 0 12px #ef4444; animation:gpsPulse 1.2s infinite; }
+  .gps-warn-pin { width:15px; height:15px; border-radius:50%; background:rgba(245,158,11,0.92); border:2px solid #fff; box-shadow:0 0 10px #f59e0b; animation:gpsPulse 1.4s infinite; }
+  .side { padding:14px; height:100vh; overflow-y:auto; overflow-x:hidden; background:var(--bg-1); display:flex; flex-direction:column; gap:12px; }
+  .side::-webkit-scrollbar, .prop-list::-webkit-scrollbar, .evlog::-webkit-scrollbar { width:6px; }
+  .side::-webkit-scrollbar-thumb, .prop-list::-webkit-scrollbar-thumb, .evlog::-webkit-scrollbar-thumb { background:#243245; border-radius:3px; }
+  .card { background:var(--bg-2); border:1px solid var(--border); border-radius:9px; padding:12px 13px; flex-shrink:0; }
+  .card-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:9px; }
+  .card h3 { margin:0; font-size:11px; font-weight:700; letter-spacing:0.08em; color:var(--text-2); text-transform:uppercase; }
+  .count-pill { font-family:var(--mono); font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; background:var(--bg-3); color:var(--text-2); }
+  .count-pill.has-open { background:rgba(245,158,11,0.18); color:#fcd34d; }
+  .kpi-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .kpi { background:var(--bg-1); border:1px solid var(--border); border-radius:7px; padding:9px 10px; }
+  .kpi-lbl { font-size:10.5px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:3px; }
+  .kpi-val { font-family:var(--mono); font-size:17px; font-weight:700; color:var(--text-1); font-variant-numeric:tabular-nums; }
+  .kpi-sub { font-size:11px; color:var(--text-2); margin-top:2px; font-family:var(--mono); }
+  .kv { font-size:12.5px; line-height:1.55; color:var(--text-2); word-break:break-word; }
+  .kv strong { color:var(--text-1); font-weight:600; }
+  .btn { background:var(--bg-3); color:var(--text-1); border:1px solid var(--border-hi); padding:5px 10px; border-radius:6px; cursor:pointer; font-family:inherit; font-size:11.5px; font-weight:600; transition:all 0.12s ease; }
+  .btn:hover { border-color:var(--accent); color:#fff; background:#223044; }
+  .btn.active { border-color:var(--accent); color:var(--accent); background:rgba(56,189,248,0.12); }
+  .btn-approve { background:rgba(34,197,94,0.16); border-color:rgba(34,197,94,0.55); color:#86efac; }
+  .btn-approve:hover { background:rgba(34,197,94,0.28); border-color:#4ade80; color:#fff; }
+  .btn-dismiss { background:transparent; border-color:var(--border-hi); color:var(--text-2); }
+  .btn-dismiss:hover { background:rgba(148,163,184,0.12); color:var(--text-1); }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .prop-list { max-height:330px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:2px; }
+  .prop { border-left:3px solid var(--warn); padding:9px 10px; background:var(--bg-1); border-top:1px solid var(--border); border-right:1px solid var(--border); border-bottom:1px solid var(--border); border-radius:6px; }
+  .prop.sev-critical { border-left-color:var(--crit); }
+  .prop.approved { border-left-color:var(--ok); background:rgba(34,197,94,0.06); }
+  .prop.dismissed { border-left-color:#475569; opacity:0.55; }
+  .prop-title { font-size:12.5px; font-weight:700; color:var(--text-1); margin:4px 0 3px 0; }
+  .prop-reason { font-size:11.5px; line-height:1.45; color:var(--text-2); }
+  .badge { display:inline-block; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700; letter-spacing:0.05em; font-family:var(--mono); }
+  .b-pend { background:rgba(245,158,11,0.18); color:#fcd34d; }
+  .b-crit { background:rgba(239,68,68,0.20); color:#fca5a5; }
+  .b-appr { background:rgba(34,197,94,0.18); color:#86efac; }
+  .b-dism { background:rgba(100,116,139,0.20); color:#94a3b8; }
+  .evlog { height:136px; flex-shrink:0; background:var(--bg-1); border-top:1px solid var(--border); padding:8px 16px; overflow-y:auto; }
+  .evlog h4 { margin:0 0 6px 0; font-size:10.5px; font-weight:700; letter-spacing:0.08em; color:var(--text-3); text-transform:uppercase; }
+  .evrow { display:grid; grid-template-columns:64px 92px minmax(0,1fr); gap:8px; align-items:baseline; padding:3px 0; border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px; color:var(--text-2); }
+  .ev-t { font-family:var(--mono); font-size:11px; color:var(--text-3); }
+  .ev-k { font-family:var(--mono); font-size:10px; font-weight:700; padding:1px 5px; border-radius:3px; text-align:center; background:var(--bg-3); color:var(--text-2); }
+  .ev-k.k-v { background:rgba(245,158,11,0.16); color:#fcd34d; }
+  .ev-k.k-f { background:rgba(34,197,94,0.16); color:#86efac; }
+  .sidetabs { display:grid; grid-template-columns:1fr 1fr; background:var(--bg-0); border:1px solid var(--border); border-radius:7px; padding:3px; gap:3px; flex-shrink:0; }
+  .sidetabs .btn { border:none; background:transparent; color:var(--text-2); padding:6px; font-weight:600; border-radius:5px; }
+  .sidetabs .btn.active { background:var(--bg-3); color:var(--text-1); }
+  .sidepane { display:none; flex-direction:column; gap:12px; }
   .sidepane.active { display:flex; }
 </style></head><body>
   <div class="main">
     <div class="bar">
-      <div class="tabs">
-        <strong class="cyan" style="margin-right:6px;">AUGUSTUS v2</strong>
-        <button class="btn active" id="tabLive" onclick="setView('live')">LIVE-FEED &amp; HEATMAP</button>
-        <button class="btn" id="tab3d" onclick="setView('map3d')">3D-KARTE</button>
-        <button class="btn" id="tabGps" onclick="setView('gps')">GPS-KARTE</button>
-        <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">POINTCLOUD: AN</button>
-        <button class="btn active" id="btnDbgIds" onclick="toggleOpt('debug_ids')">TRACK-IDS: AN</button>
-        <button class="btn active" id="btnPose" onclick="toggleOpt('pose_check')">SKELETTE 24HZ: AN</button>
-        <button class="btn" id="btnCoup" onclick="toggleOpt('coupled_only')">1:1 SKELETT-PFLICHT: AUS</button>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <div class="brand"><span class="live-dot"></span>AUGUSTUS <small>LEITSTAND v2</small></div>
+        <div class="seg">
+          <button class="btn active" id="tabLive" onclick="setView('live')">Live-Lage</button>
+          <button class="btn" id="tab3d" onclick="setView('map3d')">3D-Karte</button>
+          <button class="btn" id="tabGps" onclick="setView('gps')">GPS-Karte</button>
+        </div>
       </div>
-      <span id="topStatus">INITIALISIERE...</span>
+      <div class="bar-right">
+        <span class="status-pill normal" id="topStatus">INITIALISIERE...</span>
+        <div class="menu-wrap">
+          <button class="btn" id="btnViewMenu" onclick="toggleViewMenu()">Ansicht ▾</button>
+          <div class="menu-pop" id="viewMenu">
+            <button class="btn active" id="btnPc" onclick="toggleOpt('pointcloud')">Pointcloud: AN</button>
+            <button class="btn active" id="btnDbgIds" onclick="toggleOpt('debug_ids')">Track-IDs: AN</button>
+            <button class="btn active" id="btnPose" onclick="toggleOpt('pose_check')">Skelette 24Hz: AN</button>
+            <button class="btn" id="btnCoup" onclick="toggleOpt('coupled_only')">1:1 Skelett-Pflicht: AUS</button>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="view active" id="viewLive"><img id="liveImg" src="/api/v2/stream" alt="Live-Lagebild" onerror="setTimeout(()=>{this.src='/api/v2/stream?t='+Date.now();}, 800);"/></div>
+    <div class="view active" id="viewLive">
+      <img id="liveImg" src="/api/v2/stream" alt="Live-Lagebild" onerror="setTimeout(()=>{this.src='/api/v2/stream?t='+Date.now();}, 800);"/>
+      <div class="live-banner" id="liveBanner"><span id="liveBannerTxt"></span><span id="liveBannerMeta" style="font-family:var(--mono);font-size:11px;opacity:0.85;"></span></div>
+      <div class="live-meta" id="liveMeta">LIVE · LÄDT...</div>
+    </div>
     <div class="view" id="view3d">
       <canvas id="map3dCanvas"></canvas>
       <div class="hud3d" id="hud3d">3D-KARTE LAEDT...</div>
@@ -918,21 +967,32 @@ V2_DASHBOARD_HTML = """<!doctype html>
     </div>
     <div class="sidepane active" id="paneOps">
       <div class="card">
-        <h3>Regel-Vorschläge (Mensch entscheidet)</h3>
-        <div id="proposalsBox" class="kv">Keine offenen Vorschläge.</div>
+        <div class="card-head">
+          <h3>Lage-Übersicht</h3>
+          <span class="count-pill" id="calibPill">—</span>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kpi-lbl">Personen</div><div class="kpi-val" id="kpiPers">--</div><div class="kpi-sub" id="kpiMov">-- bewegt</div></div>
+          <div class="kpi"><div class="kpi-lbl">Max. Dichte</div><div class="kpi-val" id="kpiDens">--</div><div class="kpi-sub" id="kpiCell">2×2m Raster</div></div>
+          <div class="kpi"><div class="kpi-lbl">Bewegungsfluss</div><div class="kpi-val" id="kpiFlow" style="font-size:14px;">--</div><div class="kpi-sub" id="kpiGpsSub">GPS aktiv</div></div>
+          <div class="kpi"><div class="kpi-lbl">Aktiver Fokus</div><div class="kpi-val" id="kpiAlerts" style="font-size:14px;">RUHIG</div><div class="kpi-sub" id="kpiZoneSub">Keine Warnung</div></div>
+        </div>
       </div>
       <div class="card">
-        <h3>Lage-Ampel (Schicht 4)</h3>
-        <div class="kv" id="metricsBox">Lädt...</div>
+        <div class="card-head">
+          <h3>Regel-Vorschläge (Mensch entscheidet)</h3>
+          <span class="count-pill" id="propCountPill">0 OFFEN</span>
+        </div>
+        <div id="proposalsBox" class="prop-list"><span style="color:var(--text-3)">Keine offenen Vorschläge.</span></div>
       </div>
       <div class="card">
-        <h3>Engpass-Monitor &amp; Jev-Triage</h3>
+        <div class="card-head"><h3>Engpass-Monitor &amp; Triage</h3></div>
         <div class="kv" id="bnBox">Lädt...</div>
       </div>
       <div class="card">
-        <h3>Assistenz-Briefing (nur beratend)</h3>
+        <div class="card-head"><h3>Assistenz-Briefing (nur beratend)</h3></div>
         <div id="briefingBox" class="kv" style="margin-bottom:8px;">—</div>
-        <button class="btn" onclick="loadBriefing()">BRIEFING ERSTELLEN</button>
+        <button class="btn" onclick="loadBriefing()">Briefing erstellen</button>
       </div>
     </div>
     <div class="sidepane" id="paneDev">
@@ -1109,60 +1169,115 @@ async function poll3d(){
   }catch(e){}
 }
 
+function toggleViewMenu(){
+  const m = document.getElementById('viewMenu');
+  if(m) m.classList.toggle('open');
+}
+document.addEventListener('click', (e) => {
+  const m = document.getElementById('viewMenu');
+  const b = document.getElementById('btnViewMenu');
+  if(m && m.classList.contains('open') && !m.contains(e.target) && e.target !== b){
+    m.classList.remove('open');
+  }
+});
+
 async function poll(){
   try{
     const r = await fetch('/api/v2/situation');
     const s = await r.json();
-    const densLabel = s.is_calibrated
-      ? `${s.max_density_pm2} Pers./m² (${s.hotspot_persons||0}P in 2×2m)`
-      : `UNKALIBRIERT (~${s.hotspot_persons||0}P/Zelle)`;
-    const topAlert = (s.active_alerts && s.active_alerts.length)
-      ? `${s.active_alerts[0].what} · ${s.active_alerts[0].where} (${Math.round(s.active_alerts[0].since_s||0)}s)`
-      : 'Keine akute Warnung';
-    const flowState = (s.helbing_pressure >= 0.45 && s.max_density_pm2 >= 2.5)
-      ? '<span style="color:#f87171">TURBULENT</span>'
-      : (s.max_density_pm2 >= 2.5 ? '<span style="color:#fbbf24">STOCKEND</span>' : '<span style="color:#34d399">NORMAL</span>');
+    const rk = String(s.risk_level || 'NORMAL').toUpperCase();
+    const topEl = document.getElementById('topStatus');
+    topEl.className = 'status-pill ' + (rk === 'KRITISCH' ? 'kritisch' : (rk === 'ERHOEHT' ? 'erhoeht' : 'normal'));
+    topEl.textContent = `LAGE: ${rk} · ${s.person_count} P · ${s.is_calibrated ? (s.max_density_pm2 + ' P/m²') : 'UNKALIBRIERT'}`;
+
+    // KPI-Grid aktualisieren
+    document.getElementById('kpiPers').textContent = String(s.person_count ?? 0);
+    document.getElementById('kpiMov').textContent = `${s.moving_count ?? 0} in Bewegung`;
+    document.getElementById('kpiDens').textContent = s.is_calibrated ? `${s.max_density_pm2} /m²` : `~${s.hotspot_persons||0} P`;
+    document.getElementById('kpiCell').textContent = s.is_calibrated ? `${s.hotspot_persons||0} Pers. in 2×2m` : 'Unkalibriert';
+    const flowEl = document.getElementById('kpiFlow');
+    if(s.helbing_pressure >= 0.45 && s.max_density_pm2 >= 2.5){ flowEl.textContent = 'TURBULENT'; flowEl.style.color = '#f87171'; }
+    else if(s.max_density_pm2 >= 2.5){ flowEl.textContent = 'STOCKEND'; flowEl.style.color = '#fbbf24'; }
+    else { flowEl.textContent = 'NORMAL'; flowEl.style.color = '#4ade80'; }
     const gps = s.gps;
-    const gpsLine = gps
-      ? `<br>Kamera-GPS: ${gps.cam_gps[0].toFixed(5)}°N, ${gps.cam_gps[1].toFixed(5)}°E (${gps.cam_alt_m}m AGL)<br>Hotspot-GPS: ${gps.hotspot_gps[0].toFixed(5)}°N, ${gps.hotspot_gps[1].toFixed(5)}°E`
-      : '';
-    document.getElementById('topStatus').textContent = `LAGE: ${s.risk_level} · ${s.person_count} P · ${s.is_calibrated ? (s.max_density_pm2+'/m2') : 'UNKALIBRIERT'}`;
-    document.getElementById('metricsBox').innerHTML =
-      `Personen: <strong>${s.person_count}</strong> (${s.moving_count} bewegt)<br>`+
-      `Zell-Maximum: <strong>${densLabel}</strong><br>`+
-      `Bewegungsfluss: ${flowState}<br>`+
-      `Status: ${topAlert}${gpsLine}`;
+    document.getElementById('kpiGpsSub').textContent = gps ? `${gps.hotspot_gps[0].toFixed(4)}°N, ${gps.hotspot_gps[1].toFixed(4)}°E` : 'Kein GPS';
+    const actAlerts = s.active_alerts || [];
+    const kpiAl = document.getElementById('kpiAlerts');
+    kpiAl.textContent = actAlerts.length ? `${actAlerts.length} AKTIV` : 'RUHIG';
+    kpiAl.style.color = actAlerts.length ? '#f87171' : '#94a3b8';
+    document.getElementById('kpiZoneSub').textContent = actAlerts.length ? (actAlerts[0].where || '').split('(')[0].trim() : 'Keine Warnung';
+    const calPill = document.getElementById('calibPill');
+    calPill.textContent = s.is_calibrated ? `CALIB: ${String(s.depth_calib_source).toUpperCase()}` : 'UNKALIBRIERT';
+    calPill.style.color = s.is_calibrated ? '#86efac' : '#fcd34d';
+
+    // Schwebendes Live-Banner & Telemetrie-Badge im Videobild
+    const bEl = document.getElementById('liveBanner');
+    const apprList = (s.proposals || []).filter(p => p.status === 'approved');
+    const pendList = (s.proposals || []).filter(p => p.status === 'pending');
+    if(apprList.length){
+      const ap = apprList[apprList.length - 1];
+      bEl.className = 'live-banner show crit';
+      document.getElementById('liveBannerTxt').textContent = `BESTÄTIGTER ALARM: ${ap.title}`;
+      document.getElementById('liveBannerMeta').textContent = `${ap.decided_by} (${ap.decided_at}) → ${ap.dispatched_to}`;
+    } else if(actAlerts.length || pendList.length){
+      bEl.className = 'live-banner show warn';
+      if(actAlerts.length){
+        document.getElementById('liveBannerTxt').textContent = `VORSCHLAG: ${actAlerts[0].what} · ${actAlerts[0].where}`;
+        document.getElementById('liveBannerMeta').textContent = `seit ${Math.round(actAlerts[0].since_s||0)}s · wartet auf Freigabe`;
+      } else {
+        document.getElementById('liveBannerTxt').textContent = `VORSCHLAG: ${pendList[pendList.length - 1].title}`;
+        document.getElementById('liveBannerMeta').textContent = 'wartet auf Freigabe';
+      }
+    } else {
+      bEl.className = 'live-banner';
+    }
+    const metaEl = document.getElementById('liveMeta');
+    if(metaEl) metaEl.textContent = `LIVE · ${s.person_count} PERS · ${s.is_calibrated ? (s.max_density_pm2 + ' P/m²') : 'UNKALIBRIERT'} · ${String(s.depth_calib_source||'').toUpperCase()}`;
+
     const dbgBox = document.getElementById('debugPhysBox');
     if(dbgBox) dbgBox.innerHTML = `Helbing-Druck: ${s.helbing_pressure} (Schwelle 0.45)<br>Divergenz: ${s.divergence} (Schwelle 1.20)<br>Gegenstrom: ${s.counterflow_ratio}`;
     const lrfInfo = gps && s.is_calibrated ? ` · ${gps.laser_points_used} LRF-Strahlen · Skala ${gps.depth_scale}` : '';
-    document.getElementById('calibBox').textContent = s.is_calibrated
+    const cb = document.getElementById('calibBox');
+    if(cb) cb.textContent = s.is_calibrated
       ? `Tiefen-Eichung: ${String(s.depth_calib_source).toUpperCase()} (METRISCH${lrfInfo})`
       : `Tiefen-Eichung: UNKALIBRIERT (bitte Laser/LiDAR aktivieren)`;
+
+    const pcPill = document.getElementById('propCountPill');
+    if(pcPill){
+      pcPill.textContent = `${pendList.length} OFFEN`;
+      pcPill.classList.toggle('has-open', pendList.length > 0);
+    }
+
     const pb = document.getElementById('proposalsBox');
-    if(!s.proposals || !s.proposals.length){ pb.textContent = 'Keine offenen Vorschläge.'; }
+    if(!s.proposals || !s.proposals.length){ pb.innerHTML = '<span style="color:var(--text-3)">Keine offenen Vorschläge.</span>'; }
     else {
       pb.innerHTML = s.proposals.map(p => {
         const isAppr = p.status === 'approved';
         const isDism = p.status === 'dismissed';
+        const isCrit = p.severity === 'critical';
         const badge = isAppr
-          ? '<span class="badge b-appr">BESTÄTIGTER ALARM</span>'
-          : (isDism ? '<span class="badge b-dism">VERWORFEN</span>' : '<span class="badge b-pend">VORSCHLAG · WARTET</span>');
+          ? '<span class="badge b-appr">FREIGEGEBEN</span>'
+          : (isDism ? '<span class="badge b-dism">VERWORFEN</span>' : (isCrit ? '<span class="badge b-crit">KRITISCH · WARTET</span>' : '<span class="badge b-pend">WARNUNG · WARTET</span>'));
         const meta = isAppr
-          ? `<div style="color:#f87171;margin-top:4px;">Freigegeben: ${p.decided_by} (${p.decided_at}) → ${p.dispatched_to}</div>`
-          : (isDism ? `<div style="color:#94a3b8;margin-top:4px;">Verworfen: ${p.decided_by} (${p.decided_at})</div>` : '');
+          ? `<div style="color:#86efac;font-size:11px;margin-top:5px;">✓ ${p.decided_by} (${p.decided_at}) → ${p.dispatched_to}</div>`
+          : (isDism ? `<div style="color:#64748b;font-size:11px;margin-top:5px;">Verworfen: ${p.decided_by} (${p.decided_at})</div>` : '');
         const btns = isAppr ? '' : `<div class="row">
-            <button class="btn" onclick="decide('${encodeURIComponent(p.id)}','approved')">Freigeben</button>
-            <button class="btn" onclick="decide('${encodeURIComponent(p.id)}','dismissed')">Verwerfen</button>
+            <button class="btn btn-approve" onclick="decide('${encodeURIComponent(p.id)}','approved')">Freigeben</button>
+            <button class="btn btn-dismiss" onclick="decide('${encodeURIComponent(p.id)}','dismissed')">Verwerfen</button>
           </div>`;
-        return `<div class="prop ${p.status}">
-          ${badge} <span style="color:#64748b;font-size:10px;">(${p.updated_count||1}× akt.)</span><br>
-          <strong>${p.title}</strong><br>${p.reason}${meta}${btns}
+        return `<div class="prop ${p.status} ${isCrit && !isAppr && !isDism ? 'sev-critical' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:center;">${badge}<span style="color:var(--text-3);font-family:var(--mono);font-size:10px;">${p.updated_count||1}×</span></div>
+          <div class="prop-title">${p.title}</div>
+          <div class="prop-reason">${p.reason}</div>${meta}${btns}
         </div>`;
       }).join('');
     }
     const evb = document.getElementById('evLogBox');
     if(evb && s.event_log && s.event_log.length){
-      evb.innerHTML = s.event_log.map(e => `<div class="evrow">[${e.time}] <strong>${e.kind}</strong> · ${e.text}</div>`).join('');
+      evb.innerHTML = s.event_log.map(e => {
+        const kc = e.kind === 'FREIGEGEBEN' ? 'k-f' : (e.kind === 'VORSCHLAG' ? 'k-v' : '');
+        return `<div class="evrow"><span class="ev-t">${e.time}</span><span class="ev-k ${kc}">${e.kind}</span><span>${e.text}</span></div>`;
+      }).join('');
     }
   }catch(e){}
 }
