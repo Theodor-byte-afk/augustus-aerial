@@ -43,7 +43,8 @@ def export_jupedsim_trajectories(
     out_json: Path = Path("dataset/sim_blender/trajectories.json"),
 ) -> Dict[str, Any]:
     """Exportiert JuPedSim-Bahnen, statische 3D-Strukturen, Kamerapose & Ground Truth als JSON."""
-    sim = CrowdSim3D(scenario=scenario, seed=42)
+    sim_scenario = "normallage" if scenario == "fahrzeug_zufahrt" else scenario
+    sim = CrowdSim3D(scenario=sim_scenario, seed=42)
     frames_out: List[Dict[str, Any]] = []
 
     for fi in range(max(1, int(num_frames))):
@@ -60,7 +61,7 @@ def export_jupedsim_trajectories(
                 "vx": round((e - pe) / max(0.05, substeps_per_frame * 0.05), 2),
                 "vy": round((n - pn) / max(0.05, substeps_per_frame * 0.05), 2),
             })
-        frames_out.append({
+        frame_rec: Dict[str, Any] = {
             "frame_idx": fi,
             "sim_time_s": gt["sim_time_s"],
             "gt_persons": gt["gt_persons"],
@@ -68,7 +69,13 @@ def export_jupedsim_trajectories(
             "gt_max_density_pm2": gt["gt_max_density_pm2"],
             "gt_hotspot_gps": gt["gt_hotspot_gps"],
             "agents": agents_frame,
-        })
+        }
+        if scenario == "fahrzeug_zufahrt":
+            # Fahrzeug fährt von Süd (n=6m) mit ~25 km/h (~7 m/s) direkt durch die Buden-Engstelle nach Nord (n=34m)
+            frac = (fi % max(1, num_frames)) / float(max(1, num_frames - 1))
+            veh_n = 6.5 + frac * 26.0
+            frame_rec["vehicle"] = {"e": 0.0, "n": round(veh_n, 2), "yaw_deg": 0.0, "speed_kmh": 25.0}
+        frames_out.append(frame_rec)
 
     payload = {
         "scenario": scenario,

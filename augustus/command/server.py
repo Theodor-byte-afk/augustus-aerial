@@ -103,6 +103,33 @@ class AugustusV2Runtime:
         self.situation.physics.reset()
         return {"ok": True, "mode": "video"}
 
+    def select_video(self, video_path: Path, static_blocks: Optional[List[List[Any]]] = None) -> Dict[str, Any]:
+        """Schaltet den laufenden Video-Sensor nahtlos auf ein Blender-3D-Szenario oder Real-Video um."""
+        vp = Path(video_path)
+        if not vp.exists():
+            return {"ok": False, "error": f"Video nicht gefunden: {vp}"}
+        old_sensor = self.sensor
+        new_sensor = VideoFileSensor(vp, cam_id=vp.stem[:20], realtime=True)
+        with self._lock:
+            self._sim = None
+            self._latest_sim_pf = None
+            self._latest_sim_gt = {}
+            self._proposals.clear()
+            self.sensor = new_sensor
+            self.video_path = vp
+        if old_sensor is not None:
+            try:
+                old_sensor.close()
+            except Exception:
+                pass
+        self.spatial.laser_calibrator.reset()
+        self.spatial._tracks.clear()
+        self.spatial.map3d.clear_all(source_label=f"video:{vp.stem}")
+        if static_blocks:
+            self.spatial.map3d.apply_ai_reconstructed_blocks(static_blocks, meta={"source": f"blender:{vp.stem}"})
+        self.situation.physics.reset()
+        return {"ok": True, "video": str(vp), "name": vp.stem}
+
     def get_sim_metrics(self) -> Dict[str, Any]:
         with self._lock:
             gt = dict(self._latest_sim_gt)
@@ -364,6 +391,16 @@ V2_DASHBOARD_HTML = """<!doctype html>
       <div class="kv" id="metricsBox">Lädt...</div>
     </div>
     <div class="card">
+      <h3>Blender 3D-Videos (alle 4 KI-Modelle)</h3>
+      <div class="kv" id="vidBox">Aktiv: Live-Video</div>
+      <div class="row">
+        <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_engpass_stau.mp4')">3D ENGPASS</button>
+        <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_panik_flucht.mp4')">3D PANIK</button>
+        <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_fahrzeug_zufahrt.mp4')">3D FAHRZEUG</button>
+        <button class="btn" onclick="loadVideo('dataset/test_videos/christmas_market_aerial.mp4')">STRIEZELMARKT</button>
+      </div>
+    </div>
+    <div class="card">
       <h3>3D-Simulation (JuPedSim + GPS + Laser)</h3>
       <div class="kv" id="simBox">Modus: Live-Video</div>
       <div class="row">
@@ -544,6 +581,13 @@ async function loadBriefing(){
   const b = await r.json();
   document.getElementById('briefingBox').textContent = b.summary_de;
 }
+async function loadVideo(vp){
+  const r = await fetch('/api/v2/video/select', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({video_path:vp})});
+  const d = await r.json();
+  const vb = document.getElementById('vidBox');
+  if(vb) vb.textContent = d.ok ? ('Aktiv: ' + d.name) : ('Fehler: ' + (d.error||''));
+  poll(); poll3d(); pollSim();
+}
 async function startSim(sc){
   await fetch('/api/v2/sim/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({scenario:sc})});
   poll(); poll3d();
@@ -652,6 +696,23 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
     @app.route("/api/v2/sim/metrics", methods=["GET"])
     def api_sim_metrics():
         return jsonify(rt.get_sim_metrics())
+
+    @app.route("/api/v2/video/select", methods=["POST"])
+    def api_video_select():
+        data = request.get_json(silent=True) or {}
+        vp = Path(str(data.get("video_path") or ""))
+        static_blocks = None
+        if vp.stem.startswith("sim_blender_"):
+            sc = vp.stem.replace("sim_blender_", "")
+            tj = Path(f"dataset/sim_blender/traj_{sc}.json")
+            if tj.exists():
+                try:
+                    import json as _json
+                    static_blocks = _json.loads(tj.read_text(encoding="utf-8")).get("static_blocks")
+                except Exception:
+                    pass
+        res = rt.select_video(vp, static_blocks=static_blocks)
+        return jsonify(res), (200 if res.get("ok") else 400)
 
     @app.route("/api/v2/stream", methods=["GET"])
     def api_stream():

@@ -223,6 +223,48 @@ def _setup_camera(pose: dict, width: int, height: int):
     return cam_obj
 
 
+def _create_vehicle_rig(cyl_mesh):
+    """Erstellt ein erkennbares 3D-Fahrzeug (SUV/Transporter mit Rädern, Windschutzscheibe & Scheinwerfern)."""
+    col = bpy.context.collection
+    root = bpy.data.objects.new("SimVehicle", None)
+    col.objects.link(root)
+
+    mat_body = _make_mat("CarBody", (0.14, 0.16, 0.22, 1.0), roughness=0.32, metallic=0.6)
+    mat_glass = _make_mat("CarGlass", (0.04, 0.06, 0.09, 1.0), roughness=0.12, metallic=0.2)
+    mat_wheel = _make_mat("CarWheel", (0.04, 0.04, 0.04, 1.0), roughness=0.9)
+    mat_light = _make_mat("CarHeadlight", (1.0, 0.96, 0.85, 1.0), roughness=0.2, emission=(1.0, 0.96, 0.82, 1.0), emission_strength=12.0)
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, -50))
+    cube_obj = bpy.context.active_object
+    cube_mesh = cube_obj.data
+    bpy.data.objects.remove(cube_obj, do_unlink=True)
+
+    def _part(base, name, loc, scale, mat, rot=(0.0, 0.0, 0.0)):
+        me = base.copy()
+        me.materials.clear()
+        me.materials.append(mat)
+        o = bpy.data.objects.new(f"Veh_{name}", me)
+        o.location = loc
+        o.scale = scale
+        o.rotation_euler = rot
+        o.parent = root
+        col.objects.link(o)
+        return o
+
+    # Karosserie + Kabine + Windschutzscheibe + 2 Scheinwerfer + 4 Räder
+    _part(cube_mesh, "chassis", (0.0, 0.0, 0.65), (1.95, 4.5, 0.82), mat_body)
+    _part(cube_mesh, "cabin", (0.0, -0.25, 1.32), (1.72, 2.35, 0.68), mat_body)
+    _part(cube_mesh, "windshield", (0.0, 0.92, 1.30), (1.62, 0.12, 0.56), mat_glass, rot=(math.radians(-22), 0.0, 0.0))
+    _part(cube_mesh, "hl_l", (-0.68, 2.26, 0.72), (0.34, 0.08, 0.22), mat_light)
+    _part(cube_mesh, "hl_r", (0.68, 2.26, 0.72), (0.34, 0.08, 0.22), mat_light)
+    for wx in (-0.98, 0.98):
+        for wy in (-1.35, 1.35):
+            _part(cyl_mesh, f"w_{wx}_{wy}", (wx, wy, 0.36), (0.72, 0.72, 0.26), mat_wheel, rot=(0.0, math.radians(90), 0.0))
+
+    root.hide_render = True
+    return root
+
+
 def main():
     args = _parse_args()
     in_path = Path(args.input).resolve()
@@ -261,6 +303,7 @@ def main():
     ]
 
     cyl_mesh, sph_mesh = _build_person_templates()
+    veh_root = _create_vehicle_rig(cyl_mesh)
     frames = data.get("frames", [])
     all_ids = sorted({int(a["id"]) for fr in frames for a in fr.get("agents", [])})
     rigs = {}
@@ -299,6 +342,14 @@ def main():
         for aid, (root, _, _) in rigs.items():
             if aid not in present:
                 root.hide_render = True
+
+        veh = fr.get("vehicle")
+        if veh:
+            veh_root.hide_render = False
+            veh_root.location = (float(veh["e"]), float(veh["n"]), 0.0)
+            veh_root.rotation_euler = (0.0, 0.0, math.radians(float(veh.get("yaw_deg", 0.0))))
+        else:
+            veh_root.hide_render = True
 
         scene.render.filepath = str(out_dir / f"frame_{fi:04d}.png")
         bpy.ops.render.render(write_still=True)
