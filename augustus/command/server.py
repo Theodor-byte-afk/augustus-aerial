@@ -23,10 +23,12 @@ import numpy as np
 from flask import Flask, Response, jsonify, request, stream_with_context
 
 from augustus.assistant.advisor import SituationAdvisor
+from augustus.assistant.jev_triage import JevBottleneckDecisionLayer
 from augustus.command.audit import AnonymousAuditLogger
 from augustus.contracts import AlertProposal, LaserPoint, SituationSnapshot, SpatialFrame
 from augustus.perception.pipeline import PerceptionPipeline
 from augustus.sensors.camera_source import VideoFileSensor
+from augustus.situation.bottleneck import BottleneckMonitor
 from augustus.situation.engine import SituationEngine
 from augustus.spatial.projector import SpatialProjector
 from crowd_physics import CrowdPhysicsEngine
@@ -46,8 +48,11 @@ class AugustusV2Runtime:
         self.perception = PerceptionPipeline(enable_yolo=enable_ai, enable_heads=enable_ai, enable_pose=enable_ai)
         self.spatial = SpatialProjector(cell_size_m=2.0)
         self.situation = SituationEngine(cell_size_m=2.0)
+        self.bottleneck = BottleneckMonitor()
         self.advisor = SituationAdvisor()
         self.audit = AnonymousAuditLogger(log_path=audit_path)
+        self.jev_layer = JevBottleneckDecisionLayer(audit_logger=self.audit, enable_deepseek_second_opinion=True)
+        self._last_bn_decision: Dict[str, Any] = self.jev_layer.last_decision
 
         self.running = False
         self.heatmap_enabled = True
@@ -315,11 +320,17 @@ class AugustusV2Runtime:
             sp = self.spatial.project(pf)
             work = cv2.resize(sf.frame_bgr, (640, 360), interpolation=cv2.INTER_AREA)
             sit = self.situation.evaluate(sp, work_bgr=work, pose_counts=pf.pose_result.get("counts"))
+            bn_metrics = self.bottleneck.measure(sp)
+            bn_dec, bn_prop = self.jev_layer.evaluate(bn_metrics, allow_deepseek=True)
 
             with self._lock:
                 self._last_pf = pf
                 self._last_spatial = sp
                 self._last_situation = sit
+                self._last_bn_decision = bn_dec
+                if bn_prop is not None:
+                    # Aktiven Engpass-Vorschlag sauber aktualisieren (nicht dutzendfach duplizieren)
+                    self._proposals["jev_engpass_aktiv"] = bn_prop
                 for prop in sit.proposals:
                     self._proposals[prop.proposal_id] = prop
                     if len(self._proposals) > 30:
@@ -386,6 +397,10 @@ V2_DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
   <div class="side">
+    <div class="card">
+      <h3>Engpass-Monitor &amp; Jev-Triage (Schicht 4 &amp; 5)</h3>
+      <div class="kv" id="bnBox">Lädt...</div>
+    </div>
     <div class="card">
       <h3>Lage-Kennzahlen (Schicht 4)</h3>
       <div class="kv" id="metricsBox">Lädt...</div>
@@ -613,7 +628,26 @@ async function pollSim(){
       `GPS Hotspot: ${g.gt_hotspot_gps?.[0]}, ${g.gt_hotspot_gps?.[1]}`;
   }catch(e){}
 }
-setInterval(() => { poll(); poll3d(); pollSim(); }, 1000); poll(); pollSim();
+async function pollBottleneck(){
+  try{
+    const r = await fetch('/api/v2/bottleneck');
+    const d = await r.json();
+    const box = document.getElementById('bnBox');
+    if(!box) return;
+    const bn = d.bottleneck || {};
+    const u = d.recommended_unit;
+    const uTxt = u ? `${u.id} (${u.walking_dist_m}m / ETA ${u.eta_s}s)` : '—';
+    const stCol = d.status === 'ENGPASS_BLOCKIERT' ? '#f87171' : (d.status === 'ENGPASS_ERHOEHT' ? '#fbbf24' : '#34d399');
+    box.innerHTML =
+      `<strong style="color:${stCol}">${d.status || 'INIT'}</strong> · ${String(d.jev_mode||'offline').toUpperCase()}<br>`+
+      `Personen im Engpass: ${bn.persons_in_bottleneck ?? 0} (${bn.density_pm2 ?? 0}/m²)<br>`+
+      `Freie Breite: ${bn.free_corridor_width_m ?? '--'} m (Soll ${bn.required_rescue_width_m ?? 3.5} m)<br>`+
+      `Zufluss/Abfluss: ${bn.inflow_mps ?? 0} / ${bn.outflow_mps ?? 0} m/s · Dauer ${bn.blocked_duration_s ?? 0}s<br>`+
+      `Jev-Alarm: <strong>${d.alarm || 'nein'}</strong> (Score ${d.risk_score ?? 0})<br>`+
+      `Einheit: ${uTxt}` + (d.second_opinion ? `<br><span style="color:#8a97a6">DeepSeek: ${d.second_opinion}</span>` : '');
+  }catch(e){}
+}
+setInterval(() => { poll(); poll3d(); pollSim(); pollBottleneck(); }, 1000); poll(); pollSim(); pollBottleneck();
 </script></body></html>"""
 
 
@@ -641,6 +675,12 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
             snap = rt._last_situation.to_dict()
             snap["proposals"] = [p.to_dict() for p in rt._proposals.values()][-10:]
         return jsonify(snap)
+
+    @app.route("/api/v2/bottleneck", methods=["GET"])
+    def api_bottleneck():
+        with rt._lock:
+            dec = dict(rt._last_bn_decision)
+        return jsonify(dec)
 
     @app.route("/api/v2/map3d", methods=["GET"])
     def api_map3d():
