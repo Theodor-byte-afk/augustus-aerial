@@ -161,13 +161,14 @@ class PerceptionPipeline:
                     if c_val >= 0.48:
                         detections.append(d)
 
-        # M1b COCO-YOLO11s-seg (~30 ms, alle 2 Frames): stärkt Fahrzeugklassen ab conf >= 0.48 (keine 36%-Fehlalarme!)
+        # M1b COCO-YOLO11s-seg (~30 ms, alle 2 Frames): stärkt Fahrzeugklassen UND Nahbereichs-Personen (z.B. Reolink im Raum!)
         if self._m1b_coco is not None and ((not adaptive_schedule) or self._frame_idx <= 2 or self._frame_idx % 2 == 0):
             coco_in = boosted_bgr if boosted_bgr is not None else work_bgr
-            coco_raw = self._m1b_coco.predict(coco_in, conf_thresh=0.48, iou_thresh=0.45, max_det=40)
+            coco_raw = self._m1b_coco.predict(coco_in, conf_thresh=0.35, iou_thresh=0.45, max_det=50)
             self._last_m1b_vehs = [
                 d for d in coco_raw
-                if str(d.get("label") or "").lower() in ("car", "van", "truck", "bus", "motorcycle", "bicycle")
+                if (str(d.get("label") or "").lower() in ("car", "van", "truck", "bus", "motorcycle", "bicycle") and float(d.get("conf", 0.0)) >= 0.48)
+                or (str(d.get("label") or "").lower() == "person" and float(d.get("conf", 0.0)) >= 0.35)
             ]
         if self._last_m1b_vehs:
             detections.extend(self._last_m1b_vehs)
