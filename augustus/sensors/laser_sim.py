@@ -78,12 +78,14 @@ class SimulatedWorldSensorRig:
         pose: CameraPose,
         home_gps: Tuple[float, float] = (51.049329, 13.738144),
         static_blocks: Optional[List[List[Any]]] = None,
+        beams: Optional[List[Tuple[str, float, float]]] = None,
         seed: int = 42,
     ) -> None:
         self.pose = pose
         self.home_lat = float(home_gps[0])
         self.home_lon = float(home_gps[1])
         self.static_blocks = list(static_blocks or [])
+        self.beams = list(beams) if beams else list(self.DEFAULT_BEAMS)
         self._rng = random.Random(seed)
         self._cam = CameraModel(
             width_px=max(16, int(pose.width_px)),
@@ -128,7 +130,9 @@ class SimulatedWorldSensorRig:
             height_px=height_px,
         )
         hg = data.get("home_gps") or [51.049329, 13.738144]
-        return cls(pose=pose, home_gps=(float(hg[0]), float(hg[1])), static_blocks=data.get("static_blocks") or [])
+        raw_beams = data.get("laser_beams")
+        beams = [(str(b[0]), float(b[1]), float(b[2])) for b in raw_beams] if raw_beams else None
+        return cls(pose=pose, home_gps=(float(hg[0]), float(hg[1])), static_blocks=data.get("static_blocks") or [], beams=beams)
 
     def _ray_enu_dir(self, u_norm: float, v_norm: float) -> Tuple[float, float, float]:
         u_px = float(np.clip(u_norm, 0.0, 1.0)) * self._cam.width_px
@@ -180,7 +184,7 @@ class SimulatedWorldSensorRig:
         """Liefert alle 5 Abstandslaser-Messungen als `LaserPoint`-Objekte + Metadaten (inkl. GPS & Ziel)."""
         lpts: List[LaserPoint] = []
         meta: List[Dict[str, Any]] = []
-        for sid, u_n, v_n in self.DEFAULT_BEAMS:
+        for sid, u_n, v_n in self.beams:
             hit = self.cast_laser(u_n, v_n, noise_m=noise_m)
             if hit is None:
                 continue
