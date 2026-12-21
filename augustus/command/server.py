@@ -27,7 +27,7 @@ from augustus.assistant.jev_triage import JevBottleneckDecisionLayer
 from augustus.command.audit import AnonymousAuditLogger
 from augustus.contracts import AlertProposal, LaserPoint, SituationSnapshot, SpatialFrame
 from augustus.perception.pipeline import PerceptionPipeline
-from augustus.sensors.camera_source import VideoFileSensor
+from augustus.sensors.camera_source import RtspCameraSensor, VideoFileSensor
 from augustus.sensors.laser_sim import SimulatedWorldSensorRig, enu_to_wgs84
 from augustus.situation.bottleneck import BottleneckMonitor
 from augustus.situation.engine import SituationEngine
@@ -41,11 +41,17 @@ class AugustusV2Runtime:
     def __init__(
         self,
         video_path: Optional[Path] = None,
+        rtsp_url: Optional[str] = None,
         enable_ai: bool = True,
         audit_path: Path = Path("logs/v2_audit.jsonl"),
     ) -> None:
-        self.video_path = self._resolve_video(video_path)
-        self.sensor = VideoFileSensor(self.video_path, cam_id="cam_main", realtime=True) if self.video_path else None
+        self.video_path = self._resolve_video(video_path) if not rtsp_url else None
+        if rtsp_url:
+            self.sensor: Any = RtspCameraSensor(rtsp_url=rtsp_url, cam_id="reolink_e1_zoom")
+        elif self.video_path:
+            self.sensor = VideoFileSensor(self.video_path, cam_id="cam_main", realtime=True)
+        else:
+            self.sensor = None
         self.perception = PerceptionPipeline(enable_yolo=enable_ai, enable_heads=enable_ai, enable_pose=enable_ai)
         self.spatial = SpatialProjector(cell_size_m=2.0)
         self._world_rig: Optional[SimulatedWorldSensorRig] = None
@@ -249,6 +255,36 @@ class AugustusV2Runtime:
         self._apply_blender_sim_defaults(vp)
         self.situation.physics.reset()
         return {"ok": True, "video": str(vp), "name": vp.stem}
+
+    def connect_rtsp(self, rtsp_url: str, cam_id: str = "reolink_e1_zoom") -> Dict[str, Any]:
+        """Schaltet den Live-Sensor auf eine echte RTSP-Kamera (z. B. Reolink E1 Zoom) um."""
+        url = str(rtsp_url).strip()
+        if not url.lower().startswith("rtsp://"):
+            return {"ok": False, "error": "Ungueltige RTSP-URL (muss mit rtsp:// beginnen)"}
+        old_sensor = self.sensor
+        new_sensor = RtspCameraSensor(rtsp_url=url, cam_id=cam_id)
+        with self._lock:
+            self._sim = None
+            self._latest_sim_pf = None
+            self._latest_sim_gt = {}
+            self._proposals.clear()
+            self._world_rig = None
+            self._laser_meta = []
+            self.sensor = new_sensor
+            self.video_path = None
+        if old_sensor is not None:
+            try:
+                old_sensor.close()
+            except Exception:
+                pass
+        self.spatial.laser_calibrator.reset()
+        self.spatial._tracks.clear()
+        self.spatial._track_skeletons.clear()
+        self.spatial._veh_tracks.clear()
+        self.spatial.map3d.clear_all(source_label=f"rtsp:{cam_id}")
+        self.situation.physics.reset()
+        self._log_ui_event("KAMERA", f"Live-RTSP verbunden ({cam_id})")
+        return {"ok": True, "cam_id": cam_id}
 
     def get_sim_metrics(self) -> Dict[str, Any]:
         with self._lock:
@@ -695,6 +731,19 @@ V2_DASHBOARD_HTML = """<!doctype html>
     </div>
     <div class="sidepane" id="paneDev">
       <div class="card">
+        <h3>Reolink E1 Zoom (Live RTSP)</h3>
+        <div class="kv" id="reolinkBox">Status: nicht verbunden</div>
+        <div class="row">
+          <input id="reoIp" placeholder="Kamera-IP (z.B. 192.168.178.50)" style="flex:1;min-width:130px;background:#0b0f14;color:#e8edf2;border:1px solid #2b3847;padding:4px 6px;border-radius:4px;font-family:monospace;font-size:11px;"/>
+          <input id="reoPw" type="password" placeholder="Passwort (leer=Standard)" style="width:120px;background:#0b0f14;color:#e8edf2;border:1px solid #2b3847;padding:4px 6px;border-radius:4px;font-family:monospace;font-size:11px;"/>
+        </div>
+        <div class="row">
+          <button class="btn" onclick="discoverReolink()">IM WLAN SUCHEN</button>
+          <button class="btn active" onclick="connectReolink('main')">VERBINDEN (MAIN)</button>
+          <button class="btn" onclick="connectReolink('sub')">SUB-STREAM</button>
+        </div>
+      </div>
+      <div class="card">
         <h3>Blender 3D-Videos (alle 4 KI-Modelle)</h3>
         <div class="kv" id="vidBox">Aktiv: Live-Video</div>
         <div class="row">
@@ -938,6 +987,26 @@ async function loadVideo(vp){
   if(vb) vb.textContent = d.ok ? ('Aktiv: ' + d.name) : ('Fehler: ' + (d.error||''));
   poll(); poll3d(); pollSim();
 }
+async function discoverReolink(){
+  const b = document.getElementById('reolinkBox');
+  if(b) b.textContent = 'Suche Reolink-Kamera im WLAN (Ports 554/9000)...';
+  const r = await fetch('/api/v2/camera/discover');
+  const d = await r.json();
+  if(d.found && d.found.length){
+    document.getElementById('reoIp').value = d.found[0].ip;
+    b.textContent = 'Gefunden: ' + d.found.map(x => `${x.ip} (Ports ${x.ports.join(',')})`).join(' | ');
+  } else {
+    b.textContent = 'Keine Reolink im Subnetz ' + (d.subnet||'') + ' gefunden. Bitte erst in der Reolink-App ins WLAN bringen!';
+  }
+}
+async function connectReolink(stream){
+  const ip = (document.getElementById('reoIp').value || '').trim();
+  const pw = document.getElementById('reoPw').value || '';
+  const b = document.getElementById('reolinkBox');
+  const r = await fetch('/api/v2/camera/rtsp', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip:ip, user:'admin', password:pw, stream:stream})});
+  const d = await r.json();
+  if(b) b.textContent = d.ok ? ('Verbunden: ' + d.cam_id + ' (' + stream + ')') : ('Fehler: ' + (d.error||''));
+}
 async function startSim(sc){
   await fetch('/api/v2/sim/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({scenario:sc})});
   poll(); poll3d();
@@ -1112,6 +1181,63 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
                 "heatmap": rt.heatmap_enabled,
             }
         return jsonify(out)
+
+    @app.route("/api/v2/camera/discover", methods=["GET"])
+    def api_camera_discover():
+        import concurrent.futures
+        import socket
+
+        # Lokale WLAN-IP ermitteln
+        local_ip = "192.168.178.1"
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            local_ip = s.getsockname()[0]
+            s.close()
+        except Exception:
+            pass
+        prefix = ".".join(local_ip.split(".")[:3])
+
+        def _probe(i: int):
+            ip = f"{prefix}.{i}"
+            hits = []
+            for port in (554, 9000, 8000):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(0.22)
+                try:
+                    if sock.connect_ex((ip, port)) == 0:
+                        hits.append(port)
+                except Exception:
+                    pass
+                finally:
+                    sock.close()
+            return {"ip": ip, "ports": hits} if hits else None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+            found = [r for r in ex.map(_probe, range(2, 255)) if r]
+        return jsonify({"ok": True, "subnet": f"{prefix}.0/24", "found": found})
+
+    @app.route("/api/v2/camera/rtsp", methods=["POST"])
+    def api_camera_rtsp():
+        import os
+        from urllib.parse import quote
+
+        data = request.get_json(silent=True) or {}
+        raw_url = str(data.get("rtsp_url") or "").strip()
+        if not raw_url:
+            ip = str(data.get("ip") or "").strip()
+            if not ip:
+                raw_url = os.getenv("AUGUSTUS_RTSP_URL", "").strip()
+            else:
+                user = quote(str(data.get("user") or "admin"), safe="")
+                pw = quote(str(data.get("password") or ""), safe="")
+                stream = "h264Preview_01_sub" if str(data.get("stream") or "main") == "sub" else "h264Preview_01_main"
+                auth = f"{user}:{pw}@" if pw else f"{user}:@"
+                raw_url = f"rtsp://{auth}{ip}:554/{stream}"
+        if not raw_url:
+            return jsonify({"ok": False, "error": "Bitte Kamera-IP angeben oder AUGUSTUS_RTSP_URL in .env setzen"}), 400
+        res = rt.connect_rtsp(raw_url, cam_id="reolink_e1_zoom")
+        return jsonify(res), (200 if res.get("ok") else 400)
 
     @app.route("/api/v2/video/select", methods=["POST"])
     def api_video_select():
