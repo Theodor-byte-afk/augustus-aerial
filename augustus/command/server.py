@@ -126,7 +126,10 @@ class AugustusV2Runtime:
         if site_json.exists():
             from augustus.spatial.site_config import SiteConfig
             self.situation.site = SiteConfig.load(site_json)
-        if rig.static_blocks:
+            # Bei realen/unkartierten Videos KEINE statischen JSON-Blöcke vorgeben:
+            # Gebäude, Buden & Bäume werden live aus Video-Tiefe + Laser + Panoptic rekonstruiert!
+            self.spatial.reset_scene_reconstruction()
+        elif rig.static_blocks:
             self.spatial.map3d.apply_ai_reconstructed_blocks(rig.static_blocks, meta={"source": f"ref:{vp.stem}"})
         if self.sensor is not None:
             self.sensor.set_pose(rig.pose)
@@ -259,6 +262,7 @@ class AugustusV2Runtime:
         self.spatial._track_skeletons.clear()
         self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label=f"video:{vp.stem}")
+        self.spatial.reset_scene_reconstruction()
         if static_blocks:
             self.spatial.map3d.apply_ai_reconstructed_blocks(static_blocks, meta={"source": f"blender:{vp.stem}"})
         self._apply_blender_sim_defaults(vp)
@@ -301,6 +305,7 @@ class AugustusV2Runtime:
             self.spatial._track_skeletons.clear()
             self.spatial._veh_tracks.clear()
             self.spatial.map3d.clear_all(source_label=f"rtsp:{cam_id}")
+            self.spatial.reset_scene_reconstruction()
             self.situation.site = SiteConfig(site_id=f"live_{cam_id}", name="Live-Kamera (unkalibriert)")
             self.situation.physics.reset()
             self._last_spatial = None
@@ -1062,7 +1067,9 @@ async function poll3d(){
     const r = await fetch('/api/v2/map3d');
     m3.data = await r.json();
     const st = m3.data.stats || {};
-    document.getElementById('hud3d').textContent = `3D-KARTE · ${st.cells||0} ZELLEN · ${st.points||0} PUNKTE · MAX ${st.max_density_pm2||0}/m2`;
+    const nb = (m3.data.S?.b || []).length;
+    const src = (m3.data.S?.src || 'video').toUpperCase();
+    document.getElementById('hud3d').textContent = `3D-KARTE · ${nb} STRUKTUREN (${src}) · ${st.cells||0} ZELLEN · ${st.points||0} PUNKTE · MAX ${st.max_density_pm2||0}/m2`;
     render3d();
   }catch(e){}
 }
