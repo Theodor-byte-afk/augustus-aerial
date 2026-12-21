@@ -50,9 +50,9 @@ class AugustusV2Runtime:
         self.spatial = SpatialProjector(cell_size_m=2.0)
         self._world_rig: Optional[SimulatedWorldSensorRig] = None
         self._laser_meta: List[Dict[str, Any]] = []
-        if self.video_path is not None and self.video_path.stem.startswith("sim_blender_"):
-            self._apply_blender_sim_defaults(self.video_path)
         self.situation = SituationEngine(cell_size_m=2.0)
+        if self.video_path is not None:
+            self._apply_blender_sim_defaults(self.video_path)
         self.bottleneck = BottleneckMonitor()
         self.advisor = SituationAdvisor()
         self.audit = AnonymousAuditLogger(log_path=audit_path)
@@ -93,15 +93,26 @@ class AugustusV2Runtime:
         self._t_ai: Optional[threading.Thread] = None
 
     def _apply_blender_sim_defaults(self, vp: Path) -> None:
-        """Lädt exakte Blender-3D-Maße, simuliertes Kamera-GPS & 5-Strahl-Abstandslaser (LRF)."""
-        sc = vp.stem.replace("sim_blender_", "")
-        tj = Path(f"dataset/sim_blender/traj_{sc}.json")
-        rig = SimulatedWorldSensorRig.from_blender_traj(tj, width_px=1280, height_px=720)
+        """Lädt Kamera-Pose, GPS, 3 LRF-Laserpunkte, 3D-Strukturen & SiteConfig aus `sites/<stem>.json` oder `traj_*.json`."""
+        site_json = Path(f"sites/{vp.stem}.json")
+        if site_json.exists():
+            cfg_path = site_json
+        elif vp.stem.startswith("sim_blender_"):
+            sc = vp.stem.replace("sim_blender_", "")
+            cfg_path = Path(f"dataset/sim_blender/traj_{sc}.json")
+        else:
+            self._world_rig = None
+            self._laser_meta = []
+            return
+        rig = SimulatedWorldSensorRig.from_blender_traj(cfg_path, width_px=1280, height_px=720)
         self._world_rig = rig
         if rig is None:
             return
+        if site_json.exists():
+            from augustus.spatial.site_config import SiteConfig
+            self.situation.site = SiteConfig.load(site_json)
         if rig.static_blocks:
-            self.spatial.map3d.apply_ai_reconstructed_blocks(rig.static_blocks, meta={"source": f"blender:{vp.stem}"})
+            self.spatial.map3d.apply_ai_reconstructed_blocks(rig.static_blocks, meta={"source": f"ref:{vp.stem}"})
         if self.sensor is not None:
             self.sensor.set_pose(rig.pose)
             lpts, meta = rig.sample_laser_points(noise_m=0.02)
@@ -232,11 +243,7 @@ class AugustusV2Runtime:
         self.spatial.map3d.clear_all(source_label=f"video:{vp.stem}")
         if static_blocks:
             self.spatial.map3d.apply_ai_reconstructed_blocks(static_blocks, meta={"source": f"blender:{vp.stem}"})
-        if vp.stem.startswith("sim_blender_"):
-            self._apply_blender_sim_defaults(vp)
-        else:
-            self._world_rig = None
-            self._laser_meta = []
+        self._apply_blender_sim_defaults(vp)
         self.situation.physics.reset()
         return {"ok": True, "video": str(vp), "name": vp.stem}
 
@@ -655,7 +662,8 @@ V2_DASHBOARD_HTML = """<!doctype html>
         <h3>Blender 3D-Videos (alle 4 KI-Modelle)</h3>
         <div class="kv" id="vidBox">Aktiv: Live-Video</div>
         <div class="row">
-          <button class="btn active" onclick="loadVideo('dataset/test_videos/sim_blender_weihnachtsmarkt_vollbetrieb.mp4')">3D WEIHNACHTSMARKT VOLL</button>
+          <button class="btn active" onclick="loadVideo('dataset/test_videos/weihnachtsmarkt_real_ref.mp4')">REAL-REF MARKTPLATZ</button>
+          <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_weihnachtsmarkt_vollbetrieb.mp4')">3D WEIHNACHTSMARKT VOLL</button>
           <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_engpass_stau.mp4')">3D ENGPASS</button>
           <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_panik_flucht.mp4')">3D PANIK</button>
           <button class="btn" onclick="loadVideo('dataset/test_videos/sim_blender_fahrzeug_zufahrt.mp4')">3D FAHRZEUG</button>
