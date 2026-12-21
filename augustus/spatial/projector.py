@@ -359,9 +359,13 @@ class SpatialProjector:
 
         out: List[Dict[str, Any]] = []
         for vid, tr in self._veh_tracks.items():
-            if tr["hits"] < 2 and tr["conf"] < 0.60:
-                continue
             spd = round(float(tr.get("speed_ms", 0.0)), 2)
+            is_mov = spd >= 0.45
+            # Geister-Fahrzeug-Guard: stehende Boxen am Buden-/Zaunrand erst ab conf >= 0.62 und >= 2 Hits!
+            if not is_mov and (float(tr["conf"]) < 0.62 or int(tr["hits"]) < 2):
+                continue
+            if is_mov and tr["hits"] < 2 and tr["conf"] < 0.55:
+                continue
             out.append({
                 "track_id": f"V{vid}",
                 "cls": tr["cls"],
@@ -369,7 +373,7 @@ class SpatialProjector:
                 "bbox_norm": [round(x, 4) for x in tr["bbox"]],
                 "conf": round(float(tr["conf"]), 2),
                 "speed_ms": spd,
-                "is_moving": spd >= 0.45,
+                "is_moving": is_mov,
                 "hits": int(tr["hits"]),
                 "state": "coasting" if tr["coasting"] else "tracked",
             })
