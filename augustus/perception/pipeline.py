@@ -31,11 +31,13 @@ class PerceptionPipeline:
         enable_yolo: bool = True,
         enable_heads: bool = True,
         enable_pose: bool = True,
+        enable_depth: bool = True,
         enable_panoptic: bool = False,
     ) -> None:
         self.enable_yolo = bool(enable_yolo)
         self.enable_heads = bool(enable_heads)
         self.enable_pose = bool(enable_pose)
+        self.enable_depth = bool(enable_depth)
         self.enable_panoptic = bool(enable_panoptic)
         self._loaded = False
         self._m1: Any = None
@@ -43,10 +45,12 @@ class PerceptionPipeline:
         self._head_yolo: Any = None
         self._p2pnet: Any = None
         self._pose_m3: Any = None
+        self._depth_est: Any = None
         self._panoptic: Any = None
         self._frame_idx = 0
         self._last_pose: Dict[str, Any] = {}
         self._last_m1b_vehs: List[Dict[str, Any]] = []
+        self._last_depth_map: Optional[np.ndarray] = None
         self._last_aerial_map: Any = None
         self._last_aerial_list: Optional[List[str]] = None
 
@@ -91,6 +95,16 @@ class PerceptionPipeline:
             if pm.available:
                 self._pose_m3 = pm
 
+        if self.enable_depth:
+            try:
+                from depth_estimator import DepthEstimator
+
+                de = DepthEstimator()
+                if de.ready:
+                    self._depth_est = de
+            except Exception:
+                self._depth_est = None
+
         if self.enable_panoptic:
             from panoptic_segmenter import PanopticSegmenter
 
@@ -104,6 +118,7 @@ class PerceptionPipeline:
             "m2_head_yolo": self._head_yolo is not None,
             "m2_p2pnet": self._p2pnet is not None,
             "m3_pose": self._pose_m3 is not None,
+            "depth_v2": self._depth_est is not None,
             "panoptic": self._panoptic is not None,
         }
 
@@ -191,6 +206,19 @@ class PerceptionPipeline:
             except Exception:
                 pass
 
+        # Depth Anything V2 (nur wenn keine externe/simulierte Tiefenkarte übergeben wurde — alle 4 Frames gecacht)
+        out_depth = depth_map_rel
+        if out_depth is None and self._depth_est is not None:
+            if self._last_depth_map is None or self._frame_idx % 4 == 1:
+                try:
+                    self._depth_est.estimate_frame(work_bgr)
+                    dm = self._depth_est.get_depth_map()
+                    if dm is not None and dm.size > 0:
+                        self._last_depth_map = dm
+                except Exception:
+                    pass
+            out_depth = self._last_depth_map
+
         dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         return PerceptionFrame(
             cam_id=sensor_frame.cam_id,
@@ -201,7 +229,7 @@ class PerceptionPipeline:
             frame_h=hd_h,
             detections=detections,
             head_points=heads,
-            depth_map_rel=depth_map_rel,
+            depth_map_rel=out_depth,
             aerial_map=self._last_aerial_map,
             aerial_list=self._last_aerial_list,
             pose_result=dict(self._last_pose),
