@@ -64,6 +64,10 @@ class VideoFileSensor(BaseSensorSource):
         self._laser_lock = threading.Lock()
         self._laser_points: List[LaserPoint] = []
 
+    def set_pose(self, pose: CameraPose) -> None:
+        with self._laser_lock:
+            self._pose = pose
+
     def set_laser_points(self, points: List[LaserPoint]) -> None:
         with self._laser_lock:
             self._laser_points = list(points)

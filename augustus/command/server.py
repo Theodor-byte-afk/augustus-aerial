@@ -28,6 +28,7 @@ from augustus.command.audit import AnonymousAuditLogger
 from augustus.contracts import AlertProposal, LaserPoint, SituationSnapshot, SpatialFrame
 from augustus.perception.pipeline import PerceptionPipeline
 from augustus.sensors.camera_source import VideoFileSensor
+from augustus.sensors.laser_sim import SimulatedWorldSensorRig, enu_to_wgs84
 from augustus.situation.bottleneck import BottleneckMonitor
 from augustus.situation.engine import SituationEngine
 from augustus.spatial.projector import SpatialProjector
@@ -47,6 +48,8 @@ class AugustusV2Runtime:
         self.sensor = VideoFileSensor(self.video_path, cam_id="cam_main", realtime=True) if self.video_path else None
         self.perception = PerceptionPipeline(enable_yolo=enable_ai, enable_heads=enable_ai, enable_pose=enable_ai)
         self.spatial = SpatialProjector(cell_size_m=2.0)
+        self._world_rig: Optional[SimulatedWorldSensorRig] = None
+        self._laser_meta: List[Dict[str, Any]] = []
         if self.video_path is not None and self.video_path.stem.startswith("sim_blender_"):
             self._apply_blender_sim_defaults(self.video_path)
         self.situation = SituationEngine(cell_size_m=2.0)
@@ -86,23 +89,20 @@ class AugustusV2Runtime:
         self._t_ai: Optional[threading.Thread] = None
 
     def _apply_blender_sim_defaults(self, vp: Path) -> None:
-        """Lädt für Blender-3D-Szenarien automatisch die 3D-Strukturen + 3 virtuelle Laser-Eichpunkte."""
+        """Lädt exakte Blender-3D-Maße, simuliertes Kamera-GPS & 5-Strahl-Abstandslaser (LRF)."""
         sc = vp.stem.replace("sim_blender_", "")
         tj = Path(f"dataset/sim_blender/traj_{sc}.json")
-        if tj.exists():
-            try:
-                import json as _json
-                sb = _json.loads(tj.read_text(encoding="utf-8")).get("static_blocks")
-                if sb:
-                    self.spatial.map3d.apply_ai_reconstructed_blocks(sb, meta={"source": f"blender:{vp.stem}"})
-            except Exception:
-                pass
+        rig = SimulatedWorldSensorRig.from_blender_traj(tj, width_px=1280, height_px=720)
+        self._world_rig = rig
+        if rig is None:
+            return
+        if rig.static_blocks:
+            self.spatial.map3d.apply_ai_reconstructed_blocks(rig.static_blocks, meta={"source": f"blender:{vp.stem}"})
         if self.sensor is not None:
-            self.sensor.set_laser_points([
-                LaserPoint(u_norm=0.50, v_norm=0.68, distance_m=18.5, quality=1.0),
-                LaserPoint(u_norm=0.36, v_norm=0.55, distance_m=24.0, quality=1.0),
-                LaserPoint(u_norm=0.64, v_norm=0.55, distance_m=24.0, quality=1.0),
-            ])
+            self.sensor.set_pose(rig.pose)
+            lpts, meta = rig.sample_laser_points(noise_m=0.02)
+            self.sensor.set_laser_points(lpts)
+            self._laser_meta = meta
 
     def _log_ui_event(self, kind: str, text: str) -> None:
         rec = {"time": time.strftime("%H:%M:%S"), "kind": kind, "text": text}
@@ -196,6 +196,9 @@ class AugustusV2Runtime:
             self.spatial.map3d.apply_ai_reconstructed_blocks(static_blocks, meta={"source": f"blender:{vp.stem}"})
         if vp.stem.startswith("sim_blender_"):
             self._apply_blender_sim_defaults(vp)
+        else:
+            self._world_rig = None
+            self._laser_meta = []
         self.situation.physics.reset()
         return {"ok": True, "video": str(vp), "name": vp.stem}
 
@@ -347,6 +350,17 @@ class AugustusV2Runtime:
                     cv2.putText(disp, id_txt, (lx + 1, ly + 1), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (8, 10, 14), 1, cv2.LINE_AA)
                     cv2.putText(disp, id_txt, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.34, col, 1, cv2.LINE_AA)
 
+        # 5b) Abstandslaser-Messpunkte (LRF) dezent im Live-Bild markieren
+        if self._laser_meta:
+            for lm in self._laser_meta:
+                lx = int(round(float(lm["u_norm"]) * dw))
+                ly = int(round(float(lm["v_norm"]) * dh))
+                c_lrf = (120, 245, 160)
+                cv2.line(disp, (lx - 7, ly), (lx + 7, ly), c_lrf, 1, cv2.LINE_AA)
+                cv2.line(disp, (lx, ly - 7), (lx, ly + 7), c_lrf, 1, cv2.LINE_AA)
+                cv2.circle(disp, (lx, ly), 3, c_lrf, 1, cv2.LINE_AA)
+                cv2.putText(disp, f"LRF {lm['distance_m']:.1f}m", (lx + 6, ly - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.34, c_lrf, 1, cv2.LINE_AA)
+
         # 6) Ehrliches Leitstand-HUD (keine falschen m²-Werte wenn unkalibriert!)
         dens_txt = (
             f"MAX-DICHTE:{sit.max_density_pm2:.1f}/m2"
@@ -449,8 +463,12 @@ class AugustusV2Runtime:
             if sim_pf is not None and not use_models:
                 pf = sim_pf
             else:
-                # Adaptive DirectML-Taktung: M1 jeden Tick, HeadYOLO/P2PNet alternierend, M3 Pose NUR bei explizitem Verdachts-Check!
-                rel_dm = sim_pf.depth_map_rel if sim_pf is not None else None
+                # Adaptive DirectML-Taktung + exakte Blender-Tiefenkarte & Abstandslaser für metrische Schicht-3-Eichung
+                rel_dm = sim_pf.depth_map_rel if sim_pf is not None else (self._world_rig.depth_map_rel if self._world_rig is not None else None)
+                if self._world_rig is not None and sf.laser_points:
+                    lpts, meta = self._world_rig.sample_laser_points(noise_m=0.02)
+                    sf.laser_points = lpts
+                    self._laser_meta = meta
                 pf = self.perception.process(
                     sf,
                     depth_map_rel=rel_dm,
@@ -747,16 +765,21 @@ async function poll(){
     const flowState = (s.helbing_pressure >= 0.45 && s.max_density_pm2 >= 2.5)
       ? '<span style="color:#f87171">TURBULENT</span>'
       : (s.max_density_pm2 >= 2.5 ? '<span style="color:#fbbf24">STOCKEND</span>' : '<span style="color:#34d399">NORMAL</span>');
+    const gps = s.gps;
+    const gpsLine = gps
+      ? `<br>Kamera-GPS: ${gps.cam_gps[0].toFixed(5)}°N, ${gps.cam_gps[1].toFixed(5)}°E (${gps.cam_alt_m}m AGL)<br>Hotspot-GPS: ${gps.hotspot_gps[0].toFixed(5)}°N, ${gps.hotspot_gps[1].toFixed(5)}°E`
+      : '';
     document.getElementById('topStatus').textContent = `LAGE: ${s.risk_level} · ${s.person_count} P · ${s.is_calibrated ? (s.max_density_pm2+'/m2') : 'UNKALIBRIERT'}`;
     document.getElementById('metricsBox').innerHTML =
       `Personen: <strong>${s.person_count}</strong> (${s.moving_count} bewegt)<br>`+
       `Zell-Maximum: <strong>${densLabel}</strong><br>`+
       `Bewegungsfluss: ${flowState}<br>`+
-      `Status: ${topAlert}`;
+      `Status: ${topAlert}${gpsLine}`;
     const dbgBox = document.getElementById('debugPhysBox');
     if(dbgBox) dbgBox.innerHTML = `Helbing-Druck: ${s.helbing_pressure} (Schwelle 0.45)<br>Divergenz: ${s.divergence} (Schwelle 1.20)<br>Gegenstrom: ${s.counterflow_ratio}`;
+    const lrfInfo = gps && s.is_calibrated ? ` · ${gps.laser_points_used} LRF-Strahlen · Skala ${gps.depth_scale}` : '';
     document.getElementById('calibBox').textContent = s.is_calibrated
-      ? `Tiefen-Eichung: ${String(s.depth_calib_source).toUpperCase()} (METRISCH)`
+      ? `Tiefen-Eichung: ${String(s.depth_calib_source).toUpperCase()} (METRISCH${lrfInfo})`
       : `Tiefen-Eichung: UNKALIBRIERT (bitte Laser/LiDAR aktivieren)`;
     const pb = document.getElementById('proposalsBox');
     if(!s.proposals || !s.proposals.length){ pb.textContent = 'Keine offenen Vorschläge.'; }
@@ -898,6 +921,21 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
             snap = rt._last_situation.to_dict()
             snap["proposals"] = [p.to_dict() for p in rt._proposals.values()][-10:]
             snap["event_log"] = list(rt._event_log[:15])
+            sp = rt._last_spatial
+            rig = rt._world_rig
+            lmeta = list(rt._laser_meta)
+        if rig is not None:
+            hs_e, hs_n = snap.get("hotspot_enu", [0.0, 0.0])
+            hs_lat, hs_lon = enu_to_wgs84(hs_e, hs_n, rig.home_lat, rig.home_lon)
+            snap["gps"] = {
+                **rig.gps_summary(),
+                "hotspot_gps": [hs_lat, hs_lon],
+                "depth_scale": round(float(sp.depth_scale), 3) if sp is not None else 1.0,
+                "laser_points_used": int(sp.laser_points_used) if sp is not None else 0,
+                "laser_beams": lmeta,
+            }
+        else:
+            snap["gps"] = None
         return jsonify(snap)
 
     @app.route("/api/v2/bottleneck", methods=["GET"])
@@ -927,6 +965,9 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
             )
         if rt.sensor is not None:
             rt.sensor.set_laser_points(lpts)
+        if not lpts:
+            rt.spatial.laser_calibrator.reset()
+            rt._laser_meta = []
         return jsonify({"ok": True, "laser_points": len(lpts)})
 
     @app.route("/api/v2/proposals/<proposal_id>/decide", methods=["POST"])
