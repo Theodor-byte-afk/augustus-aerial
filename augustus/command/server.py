@@ -277,6 +277,7 @@ class AugustusV2Runtime:
         with self._lock:
             self._sensor_epoch += 1
             self._sim = None
+            self._latest_sf = None
             self._latest_sim_pf = None
             self._latest_sim_gt = {}
             self._proposals.clear()
@@ -284,6 +285,7 @@ class AugustusV2Runtime:
             self._world_rig = None
             self._laser_meta = []
             self._reolink_cred = ptz_cred
+            self.pose_check_enabled = True  # Live-Kamera startet direkt mit 24-Hz-Skelett-Tracking!
             self.sensor = new_sensor
             self.video_path = None
             self.spatial.laser_calibrator.reset()
@@ -780,7 +782,7 @@ V2_DASHBOARD_HTML = """<!doctype html>
       </div>
       <span id="topStatus">INITIALISIERE...</span>
     </div>
-    <div class="view active" id="viewLive"><img src="/api/v2/stream" alt="Live-Lagebild"/></div>
+    <div class="view active" id="viewLive"><img id="liveImg" src="/api/v2/stream" alt="Live-Lagebild" onerror="setTimeout(()=>{this.src='/api/v2/stream?t='+Date.now();}, 800);"/></div>
     <div class="view" id="view3d">
       <canvas id="map3dCanvas"></canvas>
       <div class="hud3d" id="hud3d">3D-KARTE LAEDT...</div>
@@ -1098,7 +1100,13 @@ async function connectReolink(stream){
   const b = document.getElementById('reolinkBox');
   const r = await fetch('/api/v2/camera/rtsp', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip:ip, user:'admin', password:pw, stream:stream})});
   const d = await r.json();
-  if(b) b.textContent = d.ok ? ('Verbunden: ' + d.cam_id + ' (' + stream + ')') : ('Fehler: ' + (d.error||''));
+  if(b) b.textContent = d.ok ? ('Verbunden: ' + d.cam_id + ' (' + stream + ') · 24-Hz Skelette AN') : ('Fehler: ' + (d.error||''));
+  if(d.ok){
+    const img = document.getElementById('liveImg');
+    if(img) img.src = '/api/v2/stream?t=' + Date.now();
+    const bPo = document.getElementById('btnPose');
+    if(bPo){ bPo.textContent = 'SKELETTE ANZEIGEN: AN'; bPo.classList.add('active'); }
+  }
 }
 async function ptzMove(op){
   const r = await fetch('/api/v2/camera/ptz', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({op:op})});
