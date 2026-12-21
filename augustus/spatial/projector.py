@@ -223,6 +223,65 @@ class SpatialProjector:
             })
         return out
 
+    @staticmethod
+    def _ray_enu_unit(u_norm: float, v_norm: float, cam: CameraModel) -> np.ndarray:
+        """Normierter 3D-Kamerastrahl (E, N, U) via Satz des Pythagoras (||r|| = 1)."""
+        u_px = float(np.clip(u_norm, 0.0, 1.0)) * cam.width_px
+        v_px = float(np.clip(v_norm, 0.0, 1.0)) * cam.height_px
+        r_ray, f_ray, u_ray = cam.ray_components(np.array([u_px]), np.array([v_px]))
+        e_d, n_d = cam._to_enu(r_ray, f_ray)
+        vec = np.array([float(e_d[0]), float(n_d[0]), float(u_ray[0])], dtype=np.float64)
+        nrm = float(np.linalg.norm(vec))
+        return vec / nrm if nrm > 1e-9 else np.array([0.0, 1.0, -0.5], dtype=np.float64)
+
+    @classmethod
+    def _fit_laser_ground_plane(
+        cls,
+        cam: CameraModel,
+        laser_points: List[Any],
+    ) -> Optional[Tuple[np.ndarray, float, int]]:
+        """
+        Rechnet aus >= 3 echten Abstandslaser-Messpunkten `(u, v, distance_m)` die 3D-Bodenebene
+        `n · P = D` (im Kamera-ENU-System, ohne Vorwissen über Kamerahöhe oder Platzgefälle!).
+        Liefert `(unit_normal, D, points_used)` oder `None`.
+        """
+        pts: List[np.ndarray] = []
+        for lp in laser_points or []:
+            if float(getattr(lp, "quality", 1.0)) < 0.2:
+                continue
+            d_m = float(getattr(lp, "distance_m", 0.0))
+            if not (1.0 <= d_m <= 200.0):
+                continue
+            ray = cls._ray_enu_unit(float(lp.u_norm), float(lp.v_norm), cam)
+            pts.append(ray * d_m)
+
+        if len(pts) < 3:
+            return None
+
+        P = np.vstack(pts)  # (N, 3)
+        centroid = P.mean(axis=0)
+        centered = P - centroid
+        # Prüfe ob die 3+ Punkte ein echtes 2D-Dreieck aufspannen (nicht kollinear)
+        _u, svals, vh = np.linalg.svd(centered, full_matrices=False)
+        if len(svals) >= 2 and svals[1] > 0.35:
+            normal = vh[-1].astype(np.float64)
+            nrm = float(np.linalg.norm(normal))
+            if nrm > 1e-9:
+                normal = normal / nrm
+                if normal[2] < 0.0:
+                    normal = -normal
+                # Plausibilitätsprüfung: Bodenebene darf max. ~30° geneigt sein (nz >= 0.85)
+                if normal[2] >= 0.85:
+                    plane_d = float(np.dot(normal, centroid))
+                    if -80.0 <= plane_d <= -1.2:  # Kamera liegt 1.2m..80m über der Bodenebene
+                        return normal, plane_d, len(pts)
+
+        # Robuster Fallback bei kollinearen Boden-Laserpunkten: horizontale Ebene über Median-Z (Pythagoras)
+        z_med = float(np.median(P[:, 2]))
+        if -80.0 <= z_med <= -1.2:
+            return np.array([0.0, 0.0, 1.0], dtype=np.float64), z_med, len(pts)
+        return None
+
     def _project_point_enu(
         self,
         u_norm: float,
@@ -231,11 +290,23 @@ class SpatialProjector:
         pose_enu: Tuple[float, float, float],
         metric_depth: Optional[np.ndarray],
         target_z_m: float = 1.60,
+        laser_plane: Optional[Tuple[np.ndarray, float]] = None,
     ) -> Optional[Tuple[float, float]]:
         u_px = float(np.clip(u_norm, 0.0, 1.0)) * cam.width_px
         v_px = float(np.clip(v_norm, 0.0, 1.0)) * cam.height_px
 
-        # 1) Bevorzugt: laser-geeichte Tiefenkarte (wenn vorhanden)
+        # 1) Bevorzugt: echte 3-Punkt-Laser-Bodenebene (n·P = D + z_obj) -> ~0.30m Genauigkeit ohne Tiefen-Rauschen!
+        if laser_plane is not None:
+            normal, plane_d = laser_plane
+            ray = self._ray_enu_unit(u_norm, v_norm, cam)
+            denom = float(np.dot(normal, ray))
+            if denom < -1e-4:
+                t_m = (plane_d + float(target_z_m)) / denom
+                if 1.5 <= t_m <= 120.0 and math.isfinite(t_m):
+                    p_rel = ray * t_m
+                    return round(pose_enu[0] + float(p_rel[0]), 2), round(pose_enu[1] + float(p_rel[1]), 2)
+
+        # 2) Zweite Wahl: laser-geeichte Tiefenkarte (wenn vorhanden)
         if metric_depth is not None and metric_depth.size > 0:
             dh, dw = metric_depth.shape[:2]
             gx = int(np.clip(round(u_norm * (dw - 1)), 0, dw - 1))
@@ -246,7 +317,7 @@ class SpatialProjector:
                 e_rel, n_rel = cam._to_enu(r_ray * d_m, f_ray * d_m)
                 return round(pose_enu[0] + float(e_rel[0]), 2), round(pose_enu[1] + float(n_rel[0]), 2)
 
-        # 2) Fallback: exakte Strahl×Bodenebene-Projektion über Kamerapose
+        # 3) Fallback: exakte Strahl×Bodenebene-Projektion über Kamerapose
         g = cam.point_to_ground(u_px, v_px, float(target_z_m), 120.0)
         if g is None:
             return None
@@ -263,8 +334,11 @@ class SpatialProjector:
             yaw_deg=float(pose.yaw_deg),
         )
 
-        # 1) Laser-Eichung der Tiefenkarte
+        # 1) Laser-Eichung: 3-Punkt-Bodenebene (für ~0.30m Personen/Autos) + Tiefenkarte (für 3D-Umgebung)
         metric_depth, calib = self.laser_calibrator.calibrate(pframe.depth_map_rel, pframe.laser_points)
+        lp_fit = self._fit_laser_ground_plane(cam, pframe.laser_points)
+        laser_plane = (lp_fit[0], lp_fit[1]) if lp_fit is not None else None
+        laser_plane_pts = lp_fit[2] if lp_fit is not None else 0
 
         # 2) Kopfpunkte + VisDrone-Personen sauber fusionieren (1 Person = genau 1 Punkt per Bildraum-NMS!)
         raw_uv: List[Tuple[float, float, float]] = []
@@ -280,7 +354,7 @@ class SpatialProjector:
             if lbl in ("person", "head"):
                 raw_uv.append((cx, cy, float(d.get("conf", 0.35)) + 0.05))
             elif lbl in ("car", "van", "truck", "bus", "motorcycle", "bicycle"):
-                pos_v = self._project_point_enu(cx, y2, cam, pose.enu_m, metric_depth, target_z_m=0.5)
+                pos_v = self._project_point_enu(cx, y2, cam, pose.enu_m, metric_depth, target_z_m=0.5, laser_plane=laser_plane)
                 if pos_v is None:
                     pos_v = (0.0, 15.0)
                 raw_vehs.append({
@@ -303,7 +377,7 @@ class SpatialProjector:
                 break
             if nms_grid.has_near(u_n, v_n):
                 continue
-            pos = self._project_point_enu(u_n, v_n, cam, pose.enu_m, metric_depth, target_z_m=1.60)
+            pos = self._project_point_enu(u_n, v_n, cam, pose.enu_m, metric_depth, target_z_m=1.60, laser_plane=laser_plane)
             if pos is None:
                 continue
             nms_grid.add(u_n, v_n)
@@ -449,7 +523,11 @@ class SpatialProjector:
             self.map3d.ingest_camera_observation(pframe.cam_id, cdens, points=pts_for_map, now=pframe.ts_wall)
 
         calib_src = calib.source
-        if calib_src == "default" and pose.kind in ("fixed_calibrated", "ptz_calibrated", "blender_sim_gps_lrf"):
+        pts_used = calib.points_used
+        if laser_plane is not None:
+            calib_src = "laser"
+            pts_used = max(pts_used, laser_plane_pts)
+        elif calib_src == "default" and pose.kind in ("fixed_calibrated", "ptz_calibrated", "blender_sim_gps_lrf"):
             calib_src = "ground_plane"
 
         return SpatialFrame(
@@ -460,6 +538,6 @@ class SpatialProjector:
             depth_scale=calib.scale,
             depth_shift_m=calib.shift_m,
             depth_calib_source=calib_src,
-            laser_points_used=calib.points_used,
+            laser_points_used=pts_used,
             map3d_rev=self.map3d._static_rev,
         )
