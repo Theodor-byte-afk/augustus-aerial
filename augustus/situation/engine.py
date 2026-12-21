@@ -45,7 +45,10 @@ class SituationEngine:
         self._proposal_seq = 0
         self._alert_since: Dict[str, float] = {}
         self._alert_last_seen: Dict[str, float] = {}
+        self._lying_since: Dict[int, float] = {}
+        self._lying_last_seen: Dict[int, float] = {}
         self._div_streak: int = 0
+        self.lying_min_duration_s: float = 5.0
 
         thr = self.site.thresholds or {}
         self.density_warn_pm2 = float(thr.get("density_warn_pm2", self.DENSITY_WARN_PM2))
@@ -356,8 +359,58 @@ class SituationEngine:
                 )
             )
 
-        # 3e) Situatives Skelett (stabiler Schlüssel pro Sektor)
-        if pose_counts and int(pose_counts.get("lying", 0)) > 0:
+        # 3e) Situatives Skelett: R_POSE_LYING aus Track-Posture, Mindestdauer 5.0 s liegend, Ort = Track-Position!
+        lying_tracks = [p for p in spatial.persons if getattr(p, "posture", "unknown") == "lying"]
+        active_lying_tids = set()
+        qualified_lying = []
+        for lp in lying_tracks:
+            tid = int(lp.track_id)
+            active_lying_tids.add(tid)
+            if tid not in self._lying_since:
+                self._lying_since[tid] = ts_w
+            self._lying_last_seen[tid] = ts_w
+            dur_s = max(0.0, ts_w - self._lying_since[tid])
+            if dur_s >= self.lying_min_duration_s:
+                qualified_lying.append((lp, dur_s))
+        for tid in list(self._lying_since.keys()):
+            if tid not in active_lying_tids and (ts_w - self._lying_last_seen.get(tid, ts_w)) > self.hysteresis_end_s:
+                self._lying_since.pop(tid, None)
+                self._lying_last_seen.pop(tid, None)
+
+        if qualified_lying:
+            lp0, dur0 = max(qualified_lying, key=lambda x: x[1])
+            l_enu = (float(lp0.e_m), float(lp0.n_m))
+            l_slug = self._sector_slug(l_enu[0], l_enu[1])
+            l_zone = self._zone_name_from_enu(l_enu[0], l_enu[1])
+            risk = "KRITISCH"
+            ak = "R_POSE_LYING"
+            ev_key = f"{ak}:{l_slug}"
+            active_keys.add(ev_key)
+            since_s = round(max(dur0, self._track_alert_duration(ev_key, ts_w)), 1)
+            active_alerts.append({
+                "event_key": ev_key,
+                "rule_id": ak,
+                "severity": "critical",
+                "what": f"LIEGENDE PERSON (#{lp0.track_id}, {len(qualified_lying)}x)",
+                "where": l_zone,
+                "since_s": since_s,
+                "enu_m": [round(l_enu[0], 1), round(l_enu[1], 1)],
+            })
+            proposals.append(
+                AlertProposal(
+                    proposal_id=ev_key,
+                    event_key=ev_key,
+                    rule_id=ak,
+                    severity="critical",
+                    title="Liegende Person im Sichtfeld",
+                    reason=f"Track #{lp0.track_id} liegt seit {since_s:.0f}s in {l_zone}.",
+                    enu_m=l_enu,
+                    metrics={"lying": len(qualified_lying), "track_id": int(lp0.track_id), "since_s": since_s},
+                    ts_wall=ts_w,
+                )
+            )
+        elif not lying_tracks and pose_counts and int(pose_counts.get("lying", 0)) > 0:
+            # Rückwärtskompatibler Fallback für Legacy-Aufrufer mit reinem pose_counts-Dict
             risk = "KRITISCH"
             ak = "R_POSE_LYING"
             ev_key = f"{ak}:{hs_slug}"

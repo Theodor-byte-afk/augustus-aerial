@@ -77,8 +77,147 @@ class SpatialProjector:
         self.laser_calibrator = LaserDepthCalibrator()
         self._next_id = 1
         self._tracks: Dict[int, Dict[str, float]] = {}
+        self._track_skeletons: Dict[int, Dict[str, Any]] = {}  # Nur intern im RAM (nie im Datenvertrag!)
         self._next_veh_id = 1
         self._veh_tracks: Dict[int, Dict[str, Any]] = {}
+
+    def get_track_skeleton(self, track_id: int) -> Optional[Dict[str, Any]]:
+        """Liefert die internen Skelett-Keypoints eines Tracks ausschließlich für den lokalen Overlay-Renderer."""
+        rec = self._track_skeletons.get(int(track_id))
+        return dict(rec) if rec is not None else None
+
+    @staticmethod
+    def _extract_skeleton_head_uv(sk: Dict[str, Any]) -> Tuple[float, float]:
+        """Kopf-Anker eines Skeletts aus Nase/Augen/Ohren (kpts 0..4), Fallback oberes 14%-Box-Segment."""
+        kpts = sk.get("kpts_norm") or []
+        head_pts = [(float(kpts[i][0]), float(kpts[i][1])) for i in range(min(5, len(kpts))) if len(kpts[i]) >= 3 and float(kpts[i][2]) >= 0.25]
+        if head_pts:
+            return sum(p[0] for p in head_pts) / len(head_pts), sum(p[1] for p in head_pts) / len(head_pts)
+        b = sk.get("bbox_norm") or [0.5, 0.5, 0.5, 0.5]
+        return 0.5 * (float(b[0]) + float(b[2])), float(b[1]) + 0.14 * (float(b[3]) - float(b[1]))
+
+    def _attach_skeletons_to_tracks(
+        self,
+        skeletons: List[Dict[str, Any]],
+        now_m: float,
+        cam: CameraModel,
+        pose_enu: Tuple[float, float, float],
+        metric_depth: Optional[np.ndarray],
+        laser_plane: Optional[Tuple[np.ndarray, float]],
+    ) -> None:
+        """
+        Reichert bestehende Tracks optional mit 17-Keypoint-Skeletten an (1:1 Hungarian, gleiche Track-ID #k).
+          - Punkt ohne Skelett bleibt unverändert erhalten (has_skeleton=False).
+          - Skelett ohne Punkt erzeugt nur bei hoher Konfidenz (>=0.55) einen neuen Track.
+          - Liegende Person (posture=='lying') wird mit z=0.30m statt 1.60m auf den Boden projiziert.
+          - Keypoints verfallen automatisch nach 2.0 s ohne Skelett-Match.
+        """
+        # 1) Veraltete / abgelaufene Skelett-Einträge bereinigen (2.0 s Timeout oder Track gelöscht)
+        for tid in list(self._track_skeletons.keys()):
+            if tid not in self._tracks or (now_m - float(self._track_skeletons[tid]["ts"])) > 2.0:
+                self._track_skeletons.pop(tid, None)
+
+        if not skeletons:
+            return
+
+        tids = list(self._tracks.keys())
+        matched_tids = set()
+        matched_skels = set()
+
+        if tids:
+            BIG = 1e6
+            cost = np.full((len(tids), len(skeletons)), BIG, dtype=np.float64)
+            for si, sk in enumerate(skeletons):
+                su, sv = self._extract_skeleton_head_uv(sk)
+                b = sk.get("bbox_norm") or [0.0, 0.0, 0.0, 0.0]
+                bx1, by1, bx2, by2 = float(b[0]), float(b[1]), float(b[2]), float(b[3])
+                for ri, tid in enumerate(tids):
+                    tr = self._tracks[tid]
+                    tu, tv = float(tr["u"]), float(tr["v"])
+                    d_head = math.hypot(tu - su, tv - sv)
+                    in_box = (bx1 <= tu <= bx2) and (by1 <= tv <= by2)
+                    if in_box or d_head <= 0.045:
+                        # Bevorzugt nahen Kopf-Anker, erlaubt aber auch Treffer innerhalb der Skelett-Box
+                        cost[ri, si] = min(0.99, d_head / 0.08 + (0.0 if in_box else 0.15))
+
+            for ri, si in _fast_optimal_assign(cost, max_cost=1.0):
+                tid = tids[ri]
+                sk = skeletons[si]
+                matched_tids.add(tid)
+                matched_skels.add(si)
+                new_kpts = sk.get("kpts_norm") or []
+                old_rec = self._track_skeletons.get(tid)
+                if old_rec is not None and len(old_rec.get("kpts_norm", [])) == len(new_kpts) == 17:
+                    # Sanfte EMA-Glättung (0.55 alt + 0.45 neu) gegen Keypoint-Zittern
+                    old_k = old_rec["kpts_norm"]
+                    sm_kpts = []
+                    for k in range(17):
+                        if float(new_kpts[k][2]) >= 0.20 and float(old_k[k][2]) >= 0.20:
+                            sm_kpts.append([
+                                round(0.55 * float(old_k[k][0]) + 0.45 * float(new_kpts[k][0]), 4),
+                                round(0.55 * float(old_k[k][1]) + 0.45 * float(new_kpts[k][1]), 4),
+                                round(float(new_kpts[k][2]), 2),
+                            ])
+                        else:
+                            sm_kpts.append([round(float(new_kpts[k][0]), 4), round(float(new_kpts[k][1]), 4), round(float(new_kpts[k][2]), 2)])
+                else:
+                    sm_kpts = [[round(float(kp[0]), 4), round(float(kp[1]), 4), round(float(kp[2]), 2)] for kp in new_kpts]
+
+                posture = str(sk.get("posture") or "normal")
+                self._track_skeletons[tid] = {
+                    "kpts_norm": sm_kpts,
+                    "posture": posture,
+                    "conf": float(sk.get("conf", 0.5)),
+                    "ts": now_m,
+                }
+                # Liegende Person -> exakte Bodenprojektion auf z = 0.30 m statt 1.60 m!
+                if posture == "lying":
+                    tr = self._tracks[tid]
+                    b = sk.get("bbox_norm") or [tr["u"], tr["v"], tr["u"], tr["v"]]
+                    cx_l = 0.5 * (float(b[0]) + float(b[2]))
+                    cy_l = 0.5 * (float(b[1]) + float(b[3]))
+                    pos_l = self._project_point_enu(cx_l, cy_l, cam, pose_enu, metric_depth, target_z_m=0.30, laser_plane=laser_plane)
+                    if pos_l is not None:
+                        tr["e"], tr["n"] = pos_l[0], pos_l[1]
+
+        # 2) Unmatched Skelette: neuer Track NUR bei hoher Konfidenz (>=0.55) und keinem bestehenden Track im Gate!
+        for si, sk in enumerate(skeletons):
+            if si in matched_skels:
+                continue
+            conf_sk = float(sk.get("conf", 0.0))
+            if conf_sk < 0.55:
+                continue
+            su, sv = self._extract_skeleton_head_uv(sk)
+            if any(math.hypot(su - float(tr["u"]), sv - float(tr["v"])) <= 0.045 for tr in self._tracks.values()):
+                continue
+            posture = str(sk.get("posture") or "normal")
+            z_proj = 0.30 if posture == "lying" else 1.60
+            pos_s = self._project_point_enu(su, sv, cam, pose_enu, metric_depth, target_z_m=z_proj, laser_plane=laser_plane)
+            if pos_s is None:
+                continue
+            tid_new = self._next_id
+            self._next_id += 1
+            self._tracks[tid_new] = {
+                "u": su,
+                "v": sv,
+                "vu": 0.0,
+                "vv": 0.0,
+                "e": pos_s[0],
+                "n": pos_s[1],
+                "vx": 0.0,
+                "vy": 0.0,
+                "hits": 2,  # Hochkonfidentes Skelett im Vordergrund direkt bestätigen
+                "ts": now_m,
+                "coasting": False,
+                "last_coast_ts": now_m,
+            }
+            new_kpts = sk.get("kpts_norm") or []
+            self._track_skeletons[tid_new] = {
+                "kpts_norm": [[round(float(kp[0]), 4), round(float(kp[1]), 4), round(float(kp[2]), 2)] for kp in new_kpts],
+                "posture": posture,
+                "conf": conf_sk,
+                "ts": now_m,
+            }
 
     @staticmethod
     def _box_iou(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> float:
@@ -487,6 +626,10 @@ class SpatialProjector:
                 "last_coast_ts": now_m,
             }
 
+        # 3b) Optionale 1:1 Skelett-Anreicherung auf bestehende Tracks (gleiche Track-ID #k, Keypoints nur im RAM!)
+        skels_in = (pframe.pose_result or {}).get("skeletons") or []
+        self._attach_skeletons_to_tracks(skels_in, now_m, cam, pose.enu_m, metric_depth, laser_plane)
+
         persons_out: List[Person3D] = []
         cell_counts: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
         pts_for_map: List[Tuple[int, str, float, float, float, float, float]] = []
@@ -495,11 +638,15 @@ class SpatialProjector:
         for tid, tr in self._tracks.items():
             missed_s = max(0.0, now_m - tr["ts"])
             state = "tracked" if not tr.get("coasting", False) else "coasting"
+            sk_rec = self._track_skeletons.get(tid)
+            has_sk = sk_rec is not None
+            posture_str = str(sk_rec["posture"]) if has_sk else "unknown"
+            z_out = 0.30 if posture_str == "lying" else 1.65
             p3 = Person3D(
                 track_id=tid,
                 e_m=tr["e"],
                 n_m=tr["n"],
-                z_m=1.65,
+                z_m=z_out,
                 vx_ms=tr["vx"],
                 vy_ms=tr["vy"],
                 u_norm=tr["u"],
@@ -507,6 +654,8 @@ class SpatialProjector:
                 hits=int(tr["hits"]),
                 state=state,
                 missed_s=round(missed_s, 2),
+                posture=posture_str,
+                has_skeleton=has_sk,
             )
             persons_out.append(p3)
             cxy = (int(math.floor(p3.e_m / cs)), int(math.floor(p3.n_m / cs)))
