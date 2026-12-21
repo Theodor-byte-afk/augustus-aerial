@@ -65,13 +65,11 @@ class SimulatedWorldSensorRig:
     auf Basis der exakten Blender-3D-Weltmaße (`traj_*.json`).
     """
 
-    # 5 feste LRF-Messstrahlen: Gasse Nah/Mitte/Hinten + Bude West + Bude Ost
+    # 3 feste LRF-Abstandslaser-Strahlen (Nah / Engpass / Hinten) zur Eichung von Depth Anything V2
     DEFAULT_BEAMS: List[Tuple[str, float, float]] = [
         ("lrf_nah", 0.50, 0.78),
         ("lrf_engpass", 0.50, 0.56),
         ("lrf_hinten", 0.50, 0.36),
-        ("lrf_bude_w", 0.24, 0.54),
-        ("lrf_bude_e", 0.76, 0.54),
     ]
     REL_SCALE_FACTOR: float = 1.75  # Unbekannte relative Tiefenskala (wie Depth Anything V2)
 
