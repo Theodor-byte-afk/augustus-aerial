@@ -359,11 +359,19 @@ class SituationEngine:
                 )
             )
 
-        # 3e) Situatives Skelett: R_POSE_LYING aus Track-Posture, Mindestdauer 5.0 s liegend, Ort = Track-Position!
-        lying_tracks = [p for p in spatial.persons if getattr(p, "posture", "unknown") == "lying"]
+        # 3e) Medizinischer Notfall (liegende / zusammengesunkene Person / Helferkreis):
+        #     Mindestdauer 5.0 s still vor Ort -> Meldung als Zustand + Ort an Sanitätsdienst (keine Wertung „betrunken“!).
+        med_tracks = [
+            p for p in spatial.persons
+            if getattr(p, "posture", "unknown") == "lying"
+            or (
+                getattr(p, "posture", "unknown") in ("slumped", "helper_circle")
+                and math.hypot(p.vx_ms, p.vy_ms) <= 0.30
+            )
+        ]
         active_lying_tids = set()
         qualified_lying = []
-        for lp in lying_tracks:
+        for lp in med_tracks:
             tid = int(lp.track_id)
             active_lying_tids.add(tid)
             if tid not in self._lying_since:
@@ -382,6 +390,8 @@ class SituationEngine:
             l_enu = (float(lp0.e_m), float(lp0.n_m))
             l_slug = self._sector_slug(l_enu[0], l_enu[1])
             l_zone = self._zone_name_from_enu(l_enu[0], l_enu[1])
+            p_kind = getattr(lp0, "posture", "lying")
+            kind_de = "Liegende Person" if p_kind == "lying" else ("Helferkreis / Person am Boden" if p_kind == "helper_circle" else "Zusammengesunkene Person")
             risk = "KRITISCH"
             ak = "R_POSE_LYING"
             ev_key = f"{ak}:{l_slug}"
@@ -391,7 +401,7 @@ class SituationEngine:
                 "event_key": ev_key,
                 "rule_id": ak,
                 "severity": "critical",
-                "what": f"LIEGENDE PERSON (#{lp0.track_id}, {len(qualified_lying)}x)",
+                "what": f"MED. NOTFALL: {kind_de.upper()} (#{lp0.track_id})",
                 "where": l_zone,
                 "since_s": since_s,
                 "enu_m": [round(l_enu[0], 1), round(l_enu[1], 1)],
@@ -402,14 +412,14 @@ class SituationEngine:
                     event_key=ev_key,
                     rule_id=ak,
                     severity="critical",
-                    title="Liegende Person im Sichtfeld",
-                    reason=f"Track #{lp0.track_id} liegt seit {since_s:.0f}s in {l_zone}.",
+                    title=f"Sanitätsdienst prüfen: {kind_de}",
+                    reason=f"Track #{lp0.track_id} ({kind_de}) regungslos seit {since_s:.0f}s in {l_zone} — Zustand vor Ort prüfen.",
                     enu_m=l_enu,
-                    metrics={"lying": len(qualified_lying), "track_id": int(lp0.track_id), "since_s": since_s},
+                    metrics={"lying": len(qualified_lying), "posture": p_kind, "track_id": int(lp0.track_id), "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
-        elif not lying_tracks and pose_counts and int(pose_counts.get("lying", 0)) > 0:
+        elif not med_tracks and pose_counts and int(pose_counts.get("lying", 0)) > 0:
             # Rückwärtskompatibler Fallback für Legacy-Aufrufer mit reinem pose_counts-Dict
             risk = "KRITISCH"
             ak = "R_POSE_LYING"

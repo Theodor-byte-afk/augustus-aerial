@@ -186,7 +186,7 @@ class SituationalPoseAnalyzer:
 
         # Harte, überprüfbare Geometrie-Regeln (EU-AI-Act-nachvollziehbar)
         # WICHTIG: Nur als "lying" einstufen wenn Schultern UND Hüfte sichtbar sind (verhindert Fehlalarm bei Oberkörper am Schreibtisch!)
-        if ok_sh and ok_hp and ((torso_angle >= 60.0 and aspect >= 1.25) or aspect >= 1.75):
+        if ok_sh and ok_hp and ((torso_angle >= 52.0 and aspect >= 1.25) or aspect >= 1.55):
             return "lying", 0.88, feats
         if ok_sh and ok_wr and wrist_above_sh >= 0.16 and vis_ratio >= 0.35:
             return "scuffle", 0.72, feats
