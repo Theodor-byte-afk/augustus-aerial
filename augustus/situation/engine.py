@@ -48,6 +48,7 @@ class SituationEngine:
         self._lying_since: Dict[int, float] = {}
         self._lying_last_seen: Dict[int, float] = {}
         self._div_streak: int = 0
+        self._scuffle_streak: int = 0
         self.lying_min_duration_s: float = 5.0
 
         thr = self.site.thresholds or {}
@@ -323,27 +324,45 @@ class SituationEngine:
                 )
             )
 
-        # 3d) Panik-Divergenz (stabiler Schlüssel pro Sektor, 3-Frame-Streak gegen Loop-Spikes)
-        if div >= self.divergence_crit and len(spatial.persons) >= 15 and max_dens >= 1.5:
+        # 3d) Panik-Divergenz & akute Flucht-/Sprintwelle (stabiler Schlüssel pro Sektor, 2-Tick-Streak)
+        sprint_persons = [p for p in spatial.persons if math.hypot(p.vx_ms, p.vy_ms) >= 2.0]
+        sprint_wave = (len(sprint_persons) >= 8) and (max_dens >= 1.0)
+        if (div >= self.divergence_crit and len(spatial.persons) >= 15 and max_dens >= 1.5) or sprint_wave:
             self._div_streak += 1
         else:
             self._div_streak = 0
 
-        if self._div_streak >= 3:
+        if self._div_streak >= 2:
             risk = "KRITISCH"
             ak = "R_PANIC_DIVERGENCE"
-            ev_key = f"{ak}:{hs_slug}"
+            if sprint_wave:
+                sp_e = sum(float(p.e_m) for p in sprint_persons) / float(len(sprint_persons))
+                sp_n = sum(float(p.n_m) for p in sprint_persons) / float(len(sprint_persons))
+                pan_enu = (round(sp_e, 1), round(sp_n, 1))
+                pan_slug = self._sector_slug(pan_enu[0], pan_enu[1])
+                pan_zone = self._zone_name_from_enu(pan_enu[0], pan_enu[1])
+                what_p = f"FLUCHTWELLE ({len(sprint_persons)} Pers. > 2,0 m/s)"
+                title_p = "Fluchtbewegung / Panikwelle erkannt"
+                reason_p = f"{len(sprint_persons)} Personen rennen gleichzeitig (> 2,0 m/s, Divergenz {div:.2f}) in {pan_zone}."
+            else:
+                pan_enu = hotspot_enu
+                pan_slug = hs_slug
+                pan_zone = hs_zone
+                what_p = f"FLUCHTBEWEGUNG (Divergenz {div:.2f})"
+                title_p = "Strahlenförmige Fluchtbewegung"
+                reason_p = f"Anhaltende Divergenz {div:.2f} ({len(spatial.persons)} Pers.) in {pan_zone}."
+            ev_key = f"{ak}:{pan_slug}"
             active_keys.add(ev_key)
             since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
             active_alerts.append({
                 "event_key": ev_key,
                 "rule_id": ak,
                 "severity": "critical",
-                "what": f"FLUCHTBEWEGUNG (Divergenz {div:.2f})",
-                "where": hs_zone,
+                "what": what_p,
+                "where": pan_zone,
                 "since_s": since_s,
                 "hotspot_uv": list(hotspot_uv) if hotspot_uv else None,
-                "enu_m": [round(hotspot_enu[0], 1), round(hotspot_enu[1], 1)],
+                "enu_m": [round(pan_enu[0], 1), round(pan_enu[1], 1)],
             })
             proposals.append(
                 AlertProposal(
@@ -351,10 +370,93 @@ class SituationEngine:
                     event_key=ev_key,
                     rule_id=ak,
                     severity="critical",
-                    title="Strahlenförmige Fluchtbewegung",
-                    reason=f"Anhaltende Divergenz {div:.2f} ({len(spatial.persons)} Pers.) in {hs_zone}, seit {since_s:.0f}s.",
-                    enu_m=hotspot_enu,
-                    metrics={"divergence": round(div, 3), "persons": len(spatial.persons), "since_s": since_s},
+                    title=title_p,
+                    reason=f"{reason_p} Seit {since_s:.0f}s.",
+                    enu_m=pan_enu,
+                    metrics={"divergence": round(div, 3), "sprinting": len(sprint_persons), "persons": len(spatial.persons), "since_s": since_s},
+                    ts_wall=ts_w,
+                )
+            )
+
+        # 3d2) Tumult / Auseinandersetzung (R_POSE_SCUFFLE):
+        #      Entweder explizite `scuffle`-Haltung ODER >= 3 schnelle Personen (>= 1.8 m/s)
+        #      mit gegenläufiger Bewegungsrichtung in einer 4x4m-Zelle (2-Tick-Streak).
+        scuffle_tracks = [p for p in spatial.persons if getattr(p, "posture", "unknown") == "scuffle"]
+        tumult_enu: Optional[Tuple[float, float]] = None
+        tumult_cnt = len(scuffle_tracks)
+        if scuffle_tracks:
+            tumult_enu = (
+                round(sum(float(p.e_m) for p in scuffle_tracks) / len(scuffle_tracks), 1),
+                round(sum(float(p.n_m) for p in scuffle_tracks) / len(scuffle_tracks), 1),
+            )
+        else:
+            fast_cells: Dict[Tuple[int, int], List[Any]] = {}
+            for p in spatial.persons:
+                if math.hypot(p.vx_ms, p.vy_ms) >= 1.8:
+                    key4 = (int(math.floor(p.e_m / 4.0)), int(math.floor(p.n_m / 4.0)))
+                    fast_cells.setdefault(key4, []).append(p)
+            best_cell = None
+            for pts4 in fast_cells.values():
+                if len(pts4) < 3:
+                    continue
+                # Prüfe auf gegenläufige Richtungen (dot < -0.2) -> Gerangel / Tumult statt geordnetes Joggen
+                opposing = False
+                for i in range(len(pts4)):
+                    v1x, v1y = pts4[i].vx_ms, pts4[i].vy_ms
+                    n1 = math.hypot(v1x, v1y) or 1.0
+                    for j in range(i + 1, len(pts4)):
+                        v2x, v2y = pts4[j].vx_ms, pts4[j].vy_ms
+                        n2 = math.hypot(v2x, v2y) or 1.0
+                        if (v1x * v2x + v1y * v2y) / (n1 * n2) < -0.2:
+                            opposing = True
+                            break
+                    if opposing:
+                        break
+                if opposing and (best_cell is None or len(pts4) > len(best_cell)):
+                    best_cell = pts4
+            if best_cell is not None:
+                tumult_cnt = len(best_cell)
+                tumult_enu = (
+                    round(sum(float(p.e_m) for p in best_cell) / len(best_cell), 1),
+                    round(sum(float(p.n_m) for p in best_cell) / len(best_cell), 1),
+                )
+
+        if tumult_enu is not None:
+            self._scuffle_streak += 1
+        else:
+            self._scuffle_streak = 0
+
+        if self._scuffle_streak >= 2 and tumult_enu is not None:
+            ak = "R_POSE_SCUFFLE"
+            sc_slug = self._sector_slug(tumult_enu[0], tumult_enu[1])
+            sc_zone = self._zone_name_from_enu(tumult_enu[0], tumult_enu[1])
+            ev_key = f"{ak}:{sc_slug}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
+            sev_sc = "critical" if tumult_cnt >= 5 else "warn"
+            if sev_sc == "critical":
+                risk = "KRITISCH"
+            elif risk == "NORMAL":
+                risk = "ERHOEHT"
+            active_alerts.append({
+                "event_key": ev_key,
+                "rule_id": ak,
+                "severity": sev_sc,
+                "what": f"TUMULT / GERANGEL ({tumult_cnt} Pers.)",
+                "where": sc_zone,
+                "since_s": since_s,
+                "enu_m": [round(tumult_enu[0], 1), round(tumult_enu[1], 1)],
+            })
+            proposals.append(
+                AlertProposal(
+                    proposal_id=ev_key,
+                    event_key=ev_key,
+                    rule_id=ak,
+                    severity=sev_sc,
+                    title="Tumult / Auseinandersetzung prüfen",
+                    reason=f"Hohe gegenläufige Bewegungsenergie ({tumult_cnt} Pers.) in {sc_zone}, seit {since_s:.0f}s — Sicherheitsdienst prüfen.",
+                    enu_m=tumult_enu,
+                    metrics={"tumult_persons": tumult_cnt, "scuffle_postures": len(scuffle_tracks), "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
