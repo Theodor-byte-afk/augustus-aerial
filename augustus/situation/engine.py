@@ -4,6 +4,13 @@ Schicht 4 — Lage- & Regel-Engine (`augustus/situation/engine.py`)
 Berechnet aus dem metrischen `SpatialFrame` (Schicht 3) Dichte (Pers./m²), Fluss,
 Helbing-Turbulenz, Divergenz und Gegenstrom und erzeugt nachvollziehbare, rein
 regelbasierte `AlertProposal`s. Das LLM hat hier KEINE Entscheidungsgewalt.
+
+Sicherheits-Garantien:
+  - Alle Regeln nutzen koordinatenfreie, stabile Schlüssel (`rule_id:Sektor_Name`).
+  - Hysterese (`HYSTERESIS_END_S = 4.0 s`) verhindert 0-Sprünge bei 1-Frame-Aussetzern.
+  - Ohne metrische Eichung (`default`) setzt Dichte höchstens Stufe `ERHOEHT` (nie `KRITISCH`).
+  - Fahrzeugzonen stammen aus `SiteConfig` (Polygone), nie fest verdrahtet; `KRITISCH`
+    („Richtung Menge“) erfordert reale Personen in der Nähe.
 """
 
 from __future__ import annotations
@@ -14,6 +21,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from augustus.contracts import AlertProposal, SituationSnapshot, SpatialFrame
+from augustus.spatial.site_config import SiteConfig
 from crowd_physics import CrowdPhysicsEngine
 
 
@@ -24,29 +32,63 @@ class SituationEngine:
     DENSITY_CRIT_PM2 = 4.0
     PRESSURE_CRIT = 0.45
     DIVERGENCE_CRIT = 1.2
+    HYSTERESIS_END_S = 4.0
 
-    def __init__(self, cell_size_m: float = 2.0) -> None:
+    def __init__(
+        self,
+        cell_size_m: float = 2.0,
+        site_config: Optional[SiteConfig] = None,
+    ) -> None:
         self.cell_size_m = max(0.5, float(cell_size_m))
+        self.site = site_config if site_config is not None else SiteConfig.load()
         self.physics = CrowdPhysicsEngine()
         self._proposal_seq = 0
         self._alert_since: Dict[str, float] = {}
+        self._alert_last_seen: Dict[str, float] = {}
         self._div_streak: int = 0
+
+        thr = self.site.thresholds or {}
+        self.density_warn_pm2 = float(thr.get("density_warn_pm2", self.DENSITY_WARN_PM2))
+        self.density_crit_pm2 = float(thr.get("density_crit_pm2", self.DENSITY_CRIT_PM2))
+        self.pressure_crit = float(thr.get("helbing_pressure_crit", self.PRESSURE_CRIT))
+        self.divergence_crit = float(thr.get("divergence_crit", self.DIVERGENCE_CRIT))
+        self.hysteresis_end_s = float(thr.get("hysteresis_end_s", self.HYSTERESIS_END_S))
+        self.veh_crowd_radius_m = float(thr.get("vehicle_crowd_radius_m", 9.0))
+        self.veh_crowd_min_persons = int(thr.get("vehicle_crowd_min_persons", 3))
 
     def _new_proposal_id(self) -> str:
         self._proposal_seq += 1
         return f"prop_{self._proposal_seq:05d}"
 
     @staticmethod
-    def _zone_name_from_enu(e_m: float, n_m: float) -> str:
-        """Lesbarer Sektorname für Einsatzkräfte (WO?)."""
+    def _sector_slug(e_m: float, n_m: float) -> str:
+        """Koordinatenfreier, stabiler Sektor-Schlüssel (wandert nicht bei 1m Hotspot-Drift)."""
         ns = "Nord" if n_m >= 24.0 else ("Mitte" if n_m >= 14.0 else "Sued")
         ew = "West" if e_m <= -4.0 else ("Ost" if e_m >= 4.0 else "Zentrum")
-        return f"Sektor {ns}-{ew} (E={e_m:+.0f}m, N={n_m:.0f}m)"
+        return f"Sektor_{ns}-{ew}"
+
+    @classmethod
+    def _zone_name_from_enu(cls, e_m: float, n_m: float) -> str:
+        """Lesbarer Sektorname für Einsatzkräfte (WO?)."""
+        slug = cls._sector_slug(e_m, n_m).replace("_", " ")
+        return f"{slug} (E={e_m:+.0f}m, N={n_m:.0f}m)"
 
     def _track_alert_duration(self, key: str, ts_wall: float) -> float:
+        """Startzeit je stabilem Schlüssel mit Hysterese gegen 1-Frame-Aussetzer."""
         if key not in self._alert_since:
             self._alert_since[key] = ts_wall
+        self._alert_last_seen[key] = ts_wall
         return max(0.0, ts_wall - self._alert_since[key])
+
+    def _expire_stale_alerts(self, active_keys: set, ts_wall: float) -> None:
+        """Löscht einen Seit-Timer erst nach `hysteresis_end_s` ununterbrochener Ruhe."""
+        for k in list(self._alert_since.keys()):
+            if k in active_keys:
+                continue
+            last = self._alert_last_seen.get(k, ts_wall)
+            if (ts_wall - last) > self.hysteresis_end_s:
+                self._alert_since.pop(k, None)
+                self._alert_last_seen.pop(k, None)
 
     def evaluate(
         self,
@@ -56,7 +98,7 @@ class SituationEngine:
     ) -> SituationSnapshot:
         cs = self.cell_size_m
         area_m2 = cs * cs
-        is_cal = spatial.depth_calib_source in ("laser", "lidar", "reference")
+        is_cal = spatial.depth_calib_source in ("laser", "lidar", "reference", "ground_plane")
 
         # 1) Dichte strikt je 2x2m-Rasterzelle + Hotspot-Ort (3D ENU + 2D Bild-Schwerpunkt)
         cell_bins: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
@@ -98,13 +140,14 @@ class SituationEngine:
         # 3) Feste, nachvollziehbare Schwellwert-Regeln (NIEMALS LLM!)
         proposals: List[AlertProposal] = []
         active_alerts: List[Dict[str, object]] = []
-        active_keys = set()
+        active_keys: set = set()
         risk = "NORMAL"
         ts_w = float(spatial.ts_wall)
+        hs_slug = self._sector_slug(hotspot_enu[0], hotspot_enu[1])
         hs_zone = self._zone_name_from_enu(hotspot_enu[0], hotspot_enu[1])
         cal_hint = "" if is_cal else " [unkalibriert]"
 
-        # 3a) Fahrzeug in / direkt neben Fußgängerzone — klare Unterscheidung STEHEND (Hinweis) vs. FAHREND (Kritisch)!
+        # 3a) Fahrzeug in konfigurierter Fußgängerzone (SiteConfig-Polygon!) oder direkt neben Menschenmenge
         ped_vehicles = []
         for v in spatial.vehicles:
             cls_v = str(v.get("cls") or "").lower()
@@ -112,38 +155,49 @@ class SituationEngine:
                 continue
             venu = v.get("enu_m") or [0.0, 15.0]
             ve, vn = float(venu[0]), float(venu[1])
-            near_p = sum(1 for p in spatial.persons if math.hypot(p.e_m - ve, p.n_m - vn) <= 9.0)
-            in_ped_zone = (abs(ve) <= 12.0 and 5.0 <= vn <= 33.5) or (near_p >= 5)
+            near_p = sum(1 for p in spatial.persons if math.hypot(p.e_m - ve, p.n_m - vn) <= self.veh_crowd_radius_m)
+            z_match = self.site.match_pedestrian_zone(ve, vn)
+            in_ped_zone = (z_match is not None) or (near_p >= max(5, self.veh_crowd_min_persons))
             if in_ped_zone:
                 spd_v = float(v.get("speed_ms", 0.0))
                 is_mov = bool(v.get("is_moving", spd_v >= 0.45))
-                ped_vehicles.append((v, ve, vn, near_p, spd_v, is_mov))
+                ped_vehicles.append((v, ve, vn, near_p, spd_v, is_mov, z_match))
 
-        # Fahrende Fahrzeuge zuerst priorisieren
-        ped_vehicles.sort(key=lambda x: (not x[5], -x[4], -x[3]))
-        for v0, ve0, vn0, near_p0, spd_v0, is_mov0 in ped_vehicles[:2]:
+        ped_vehicles.sort(key=lambda x: (not (x[5] and x[3] >= self.veh_crowd_min_persons), -x[4], -x[3]))
+        for v0, ve0, vn0, near_p0, spd_v0, is_mov0, z_match0 in ped_vehicles[:2]:
             vcls = str(v0.get("cls") or "Fahrzeug").upper()
             vid = str(v0.get("track_id") or "V1")
-            vzone = self._zone_name_from_enu(ve0, vn0)
-            ak = "R_VEHICLE_MOVING_CROWD" if is_mov0 else "R_VEHICLE_IN_PEDESTRIAN_ZONE"
-            # Bündelung nach Regel + Sektor (nicht nach flüchtiger V-ID -> auch über Video-Loops exakt 1 Eintrag!)
-            zone_slug = vzone.split("(")[0].strip().replace(" ", "_")
-            ev_key = f"{ak}:{zone_slug}"
-            active_keys.add(ev_key)
-            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
-            if is_mov0:
+            v_slug = z_match0.zone_id if z_match0 is not None else self._sector_slug(ve0, vn0)
+            vzone = f"{z_match0.name} ({self._sector_slug(ve0, vn0).replace('_', ' ')})" if z_match0 else self._zone_name_from_enu(ve0, vn0)
+
+            # KRITISCH („Richtung Menge“) NUR wenn fahrend UND tatsächlich Personen in der Nähe!
+            if is_mov0 and near_p0 >= self.veh_crowd_min_persons:
+                ak = "R_VEHICLE_MOVING_CROWD"
+                ev_key = f"{ak}:{v_slug}"
+                active_keys.add(ev_key)
+                since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
                 risk = "KRITISCH"
                 sev = "critical"
                 title_v = f"FAHRENDES Fahrzeug Richtung Menge ({vcls} #{vid})"
                 what_v = f"FAHRENDES FAHRZEUG ({vcls} #{vid}, {spd_v0*3.6:.0f} km/h)"
-                reason_v = f"{vcls} (#{vid}) bewegt sich mit {spd_v0*3.6:.0f} km/h in {vzone} ({near_p0} Pers. im 9m-Umkreis), seit {since_s:.0f}s."
-            else:
+                reason_v = f"{vcls} (#{vid}) bewegt sich mit {spd_v0*3.6:.0f} km/h in {vzone} ({near_p0} Pers. im {self.veh_crowd_radius_m:.0f}m-Umkreis), seit {since_s:.0f}s."
+            elif near_p0 >= self.veh_crowd_min_persons or z_match0 is not None:
+                # Ohne Personen in der Nähe oder stehend -> höchstens Hinweis/Warnung (nie KRITISCH „Richtung Menge“)
+                if near_p0 == 0 and z_match0 is None:
+                    continue
+                ak = "R_VEHICLE_IN_PEDESTRIAN_ZONE"
+                ev_key = f"{ak}:{v_slug}"
+                active_keys.add(ev_key)
+                since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
                 if risk == "NORMAL":
                     risk = "ERHOEHT"
                 sev = "warn"
-                title_v = f"Stehendes Fahrzeug in Fußgängerzone ({vcls} #{vid})"
-                what_v = f"STEHENDES FAHRZEUG ({vcls} #{vid})"
-                reason_v = f"Stehender {vcls} (#{vid}) in {vzone} ({near_p0} Pers. im 9m-Umkreis), seit {since_s:.0f}s — Zufahrt prüfen."
+                state_txt = f"fahrend ({spd_v0*3.6:.0f} km/h, ohne Menge)" if is_mov0 else "stehend"
+                title_v = f"Fahrzeug in Sperrzone ({vcls} #{vid}, {state_txt})"
+                what_v = f"FAHRZEUG IN ZONE ({vcls} #{vid}, {state_txt})"
+                reason_v = f"{vcls} (#{vid}, {state_txt}) in {vzone} ({near_p0} Pers. im Umkreis), seit {since_s:.0f}s — Zufahrt prüfen."
+            else:
+                continue
 
             active_alerts.append({
                 "event_key": ev_key,
@@ -169,16 +223,18 @@ class SituationEngine:
                 )
             )
 
-        # 3b) Dichte pro 2x2m Rasterzelle
-        if max_dens >= self.DENSITY_CRIT_PM2:
+        # 3b) Dichte pro 2x2m Rasterzelle — ohne Eichung (`not is_cal`) HÖCHSTENS Stufe ERHOEHT!
+        if max_dens >= self.density_crit_pm2 and is_cal:
             risk = "KRITISCH"
             ak = "R_DENSITY_CRITICAL"
-            active_keys.add(ak)
-            since_s = round(self._track_alert_duration(ak, ts_w), 1)
+            ev_key = f"{ak}:{hs_slug}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
             active_alerts.append({
+                "event_key": ev_key,
                 "rule_id": ak,
                 "severity": "critical",
-                "what": f"KRITISCHE DICHTE ({max_dens:.1f} Pers./m²{cal_hint})",
+                "what": f"KRITISCHE DICHTE ({max_dens:.1f} Pers./m²)",
                 "where": hs_zone,
                 "since_s": since_s,
                 "hotspot_uv": list(hotspot_uv) if hotspot_uv else None,
@@ -186,28 +242,30 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=f"{ak}:{hs_zone[:18]}",
-                    event_key=f"{ak}:{hs_zone[:18]}",
+                    proposal_id=ev_key,
+                    event_key=ev_key,
                     rule_id=ak,
                     severity="critical",
                     title="Kritische Personendichte",
-                    reason=f"{max_dens:.1f} Pers./m²{cal_hint} ({hotspot_persons} Pers. in 2×2m-Zelle) in {hs_zone}, seit {since_s:.0f}s.",
+                    reason=f"{max_dens:.1f} Pers./m² ({hotspot_persons} Pers. in 2×2m-Zelle) in {hs_zone}, seit {since_s:.0f}s.",
                     enu_m=hotspot_enu,
                     metrics={"max_density_pm2": round(max_dens, 2), "hotspot_persons": hotspot_persons, "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
-        elif max_dens >= self.DENSITY_WARN_PM2:
+        elif max_dens >= self.density_warn_pm2:
             if risk == "NORMAL":
                 risk = "ERHOEHT"
             ak = "R_DENSITY_ELEVATED"
-            active_keys.add(ak)
-            since_s = round(self._track_alert_duration(ak, ts_w), 1)
+            ev_key = f"{ak}:{hs_slug}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
+            dens_desc = f"{max_dens:.1f} Pers./m²" if is_cal else f"~{hotspot_persons} Pers./Zelle [unkalibriert]"
             active_alerts.append({
-                "event_key": f"{ak}:{hs_zone[:18]}",
+                "event_key": ev_key,
                 "rule_id": ak,
                 "severity": "warn",
-                "what": f"ERHOEHTE DICHTE ({max_dens:.1f} Pers./m²{cal_hint})",
+                "what": f"ERHOEHTE DICHTE ({dens_desc})",
                 "where": hs_zone,
                 "since_s": since_s,
                 "hotspot_uv": list(hotspot_uv) if hotspot_uv else None,
@@ -215,28 +273,34 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=f"{ak}:{hs_zone[:18]}",
-                    event_key=f"{ak}:{hs_zone[:18]}",
+                    proposal_id=ev_key,
+                    event_key=ev_key,
                     rule_id=ak,
                     severity="warn",
-                    title="Erhöhte Personendichte",
-                    reason=f"{max_dens:.1f} Pers./m²{cal_hint} ({hotspot_persons} Pers. in 2×2m-Zelle) in {hs_zone}, seit {since_s:.0f}s.",
+                    title="Erhöhte Personendichte" if is_cal else "Hohe Personendichte (unkalibriert)",
+                    reason=f"{dens_desc} in {hs_zone}, seit {since_s:.0f}s.",
                     enu_m=hotspot_enu,
-                    metrics={"max_density_pm2": round(max_dens, 2), "since_s": since_s},
+                    metrics={"max_density_pm2": round(max_dens, 2), "hotspot_persons": hotspot_persons, "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
 
-        # 3c) Helbing-Turbulenz (erst ab echter hoher Dichte >= 2.5 Pers./m²)
-        if helbing >= self.PRESSURE_CRIT and max_dens >= 2.5:
-            risk = "KRITISCH"
+        # 3c) Helbing-Turbulenz (stabiler Schlüssel pro Sektor, erst ab echter Dichte >= 2.5 Pers./m²)
+        if helbing >= self.pressure_crit and max_dens >= 2.5:
             ak = "R_HELBING_TURBULENCE"
-            active_keys.add(ak)
-            since_s = round(self._track_alert_duration(ak, ts_w), 1)
+            ev_key = f"{ak}:{hs_slug}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
+            sev_h = "critical" if is_cal else "warn"
+            if is_cal:
+                risk = "KRITISCH"
+            elif risk == "NORMAL":
+                risk = "ERHOEHT"
             active_alerts.append({
+                "event_key": ev_key,
                 "rule_id": ak,
-                "severity": "critical",
-                "what": f"CROWD-TURBULENZ (Druck {helbing:.2f})",
+                "severity": sev_h,
+                "what": f"CROWD-TURBULENZ (Druck {helbing:.2f}{cal_hint})",
                 "where": hs_zone,
                 "since_s": since_s,
                 "hotspot_uv": list(hotspot_uv) if hotspot_uv else None,
@@ -244,19 +308,20 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=self._new_proposal_id(),
+                    proposal_id=ev_key,
+                    event_key=ev_key,
                     rule_id=ak,
-                    severity="critical",
+                    severity=sev_h,
                     title="Crowd-Turbulenz erkannt",
                     reason=f"Helbing-Druck {helbing:.2f} bei {max_dens:.1f} Pers./m²{cal_hint} in {hs_zone}, seit {since_s:.0f}s.",
                     enu_m=hotspot_enu,
-                    metrics={"helbing_pressure": round(helbing, 3), "max_density_pm2": round(max_dens, 2)},
+                    metrics={"helbing_pressure": round(helbing, 3), "max_density_pm2": round(max_dens, 2), "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
 
-        # 3d) Panik-Divergenz: verhindert 1-Frame-Spikes (Video-Loop/Auto) — nur bei anhaltender Divergenz & echter Menge!
-        if div >= self.DIVERGENCE_CRIT and len(spatial.persons) >= 15 and max_dens >= 1.5:
+        # 3d) Panik-Divergenz (stabiler Schlüssel pro Sektor, 3-Frame-Streak gegen Loop-Spikes)
+        if div >= self.divergence_crit and len(spatial.persons) >= 15 and max_dens >= 1.5:
             self._div_streak += 1
         else:
             self._div_streak = 0
@@ -264,9 +329,11 @@ class SituationEngine:
         if self._div_streak >= 3:
             risk = "KRITISCH"
             ak = "R_PANIC_DIVERGENCE"
-            active_keys.add(ak)
-            since_s = round(self._track_alert_duration(ak, ts_w), 1)
+            ev_key = f"{ak}:{hs_slug}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
             active_alerts.append({
+                "event_key": ev_key,
                 "rule_id": ak,
                 "severity": "critical",
                 "what": f"FLUCHTBEWEGUNG (Divergenz {div:.2f})",
@@ -277,24 +344,27 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=self._new_proposal_id(),
+                    proposal_id=ev_key,
+                    event_key=ev_key,
                     rule_id=ak,
                     severity="critical",
                     title="Strahlenförmige Fluchtbewegung",
                     reason=f"Anhaltende Divergenz {div:.2f} ({len(spatial.persons)} Pers.) in {hs_zone}, seit {since_s:.0f}s.",
                     enu_m=hotspot_enu,
-                    metrics={"divergence": round(div, 3), "persons": len(spatial.persons)},
+                    metrics={"divergence": round(div, 3), "persons": len(spatial.persons), "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
 
-        # 3e) Situatives Skelett (nur wenn tatsächlich aktiviert & liegende Person gefunden)
+        # 3e) Situatives Skelett (stabiler Schlüssel pro Sektor)
         if pose_counts and int(pose_counts.get("lying", 0)) > 0:
             risk = "KRITISCH"
             ak = "R_POSE_LYING"
-            active_keys.add(ak)
-            since_s = round(self._track_alert_duration(ak, ts_w), 1)
+            ev_key = f"{ak}:{hs_slug}"
+            active_keys.add(ev_key)
+            since_s = round(self._track_alert_duration(ev_key, ts_w), 1)
             active_alerts.append({
+                "event_key": ev_key,
                 "rule_id": ak,
                 "severity": "critical",
                 "what": f"LIEGENDE PERSON ({int(pose_counts['lying'])})",
@@ -304,21 +374,19 @@ class SituationEngine:
             })
             proposals.append(
                 AlertProposal(
-                    proposal_id=self._new_proposal_id(),
+                    proposal_id=ev_key,
+                    event_key=ev_key,
                     rule_id=ak,
                     severity="critical",
                     title="Liegende Person im Sichtfeld",
                     reason=f"Situatives Skelett-Modell meldet {pose_counts['lying']} liegende Person(en) in {hs_zone}, seit {since_s:.0f}s.",
                     enu_m=hotspot_enu,
-                    metrics={"lying": int(pose_counts["lying"])},
+                    metrics={"lying": int(pose_counts["lying"]), "since_s": since_s},
                     ts_wall=ts_w,
                 )
             )
 
-        # Abgelaufene Alarm-Timer bereinigen
-        for k in list(self._alert_since.keys()):
-            if k not in active_keys:
-                del self._alert_since[k]
+        self._expire_stale_alerts(active_keys, ts_w)
 
         return SituationSnapshot(
             ts_wall=ts_w,

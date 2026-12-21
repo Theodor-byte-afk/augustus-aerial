@@ -1,0 +1,27 @@
+{
+  "site_id": "dresden_altmarkt_demo",
+  "name": "Dresden Altmarkt (Demo-Einsatzort)",
+  "home_gps": [51.049329, 13.738144],
+  "pedestrian_zones": [
+    {
+      "zone_id": "fussgaengerzone_altmarkt",
+      "name": "Fußgängerzone Altmarkt",
+      "polygon_enu": [
+        [-12.0, 5.0],
+        [12.0, 5.0],
+        [12.0, 33.5],
+        [-12.0, 33.5]
+      ]
+    }
+  ],
+  "thresholds": {
+    "density_warn_pm2": 2.5,
+    "density_crit_pm2": 4.0,
+    "helbing_pressure_crit": 0.45,
+    "divergence_crit": 1.2,
+    "vehicle_moving_ms": 0.45,
+    "vehicle_crowd_radius_m": 9.0,
+    "vehicle_crowd_min_persons": 3,
+    "hysteresis_end_s": 4.0
+  }
+}

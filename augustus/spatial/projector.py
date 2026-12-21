@@ -448,6 +448,10 @@ class SpatialProjector:
         if cdens or pts_for_map:
             self.map3d.ingest_camera_observation(pframe.cam_id, cdens, points=pts_for_map, now=pframe.ts_wall)
 
+        calib_src = calib.source
+        if calib_src == "default" and pose.kind in ("fixed_calibrated", "ptz_calibrated", "blender_sim_gps_lrf"):
+            calib_src = "ground_plane"
+
         return SpatialFrame(
             cam_id=pframe.cam_id,
             ts_wall=pframe.ts_wall,
@@ -455,7 +459,7 @@ class SpatialProjector:
             vehicles=vehicles,
             depth_scale=calib.scale,
             depth_shift_m=calib.shift_m,
-            depth_calib_source=calib.source,
+            depth_calib_source=calib_src,
             laser_points_used=calib.points_used,
             map3d_rev=self.map3d._static_rev,
         )
