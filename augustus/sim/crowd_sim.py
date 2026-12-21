@@ -234,19 +234,55 @@ class CrowdSim3D:
                 for b_p, t_p in zip(bot, top):
                     cv2.line(img, (int(b_p[0]), int(b_p[1])), (int(t_p[0]), int(t_p[1])), col, 1, cv2.LINE_AA)
 
-        # 3) Animierte JuPedSim-Personen (Körper + Kopf-Punkt) -> erzeugt exakte Ground-Truth-Kopfpunkte
+        # 3) Animierte JuPedSim-Personen als realistische 3D-Silhouetten (Schatten, Beine, Oberkörper, Schultern, Kopf)
+        #    damit echte Vision-Modelle (VisDrone-YOLO11s, HeadYOLO, P2PNet, M3 Pose) darauf ansprechen!
         heads: List[HeadPoint] = []
+        jacket_palette = (
+            (58, 66, 82), (76, 62, 54), (48, 72, 64), (88, 68, 58),
+            (65, 58, 78), (92, 86, 78), (52, 56, 64), (105, 76, 62),
+        )
+        # Hellerer Pflaster-Untergrund für klaren Kontrast der Personen-Silhouetten
+        p_fl = [self._project_enu_to_px(x, y, 0.0) for x, y in ((-16.0, 4.0), (16.0, 4.0), (16.0, 38.0), (-16.0, 38.0))]
+        if all(p_fl):
+            pts_fl = np.array([[int(p[0]), int(p[1])] for p in p_fl], dtype=np.int32)
+            cv2.fillConvexPoly(img, pts_fl, (54, 58, 66))
+            for g in range(-16, 18, 4):
+                p1 = self._project_enu_to_px(float(g), 6.0, 0.0)
+                p2 = self._project_enu_to_px(float(g), 38.0, 0.0)
+                if p1 and p2:
+                    cv2.line(img, (int(p1[0]), int(p1[1])), (int(p2[0]), int(p2[1])), (68, 74, 84), 1, cv2.LINE_AA)
+
         # Tiefensortierung (hinten nach vorne)
-        for _aid, e, n, vx, vy in sorted(agents_3d, key=lambda a: -a[2]):
+        for aid, e, n, vx, vy in sorted(agents_3d, key=lambda a: -a[2]):
             p_foot = self._project_enu_to_px(e, n, 0.0)
+            p_hip = self._project_enu_to_px(e, n, 0.85)
+            p_sh = self._project_enu_to_px(e, n, 1.38)
             p_head = self._project_enu_to_px(e, n, 1.65)
             if p_head is None:
                 continue
-            spd = math.hypot(vx, vy)
-            body_col = (95, 225, 140) if spd >= 0.5 else (220, 195, 75)
+            hx, hy = int(p_head[0]), int(p_head[1])
+            person_h = max(8, int(abs((p_foot[1] if p_foot else hy + 18) - hy)))
+            head_r = max(2, int(round(person_h * 0.13)))
+            sh_w = max(3, int(round(person_h * 0.24)))
+            j_col = jacket_palette[aid % len(jacket_palette)]
+
+            # Bodenschatten
             if p_foot is not None:
-                cv2.line(img, (int(p_foot[0]), int(p_foot[1])), (int(p_head[0]), int(p_head[1])), body_col, 2, cv2.LINE_AA)
-            cv2.circle(img, (int(p_head[0]), int(p_head[1])), 3, (235, 240, 245), -1, cv2.LINE_AA)
+                fx_i, fy_i = int(p_foot[0]), int(p_foot[1])
+                cv2.ellipse(img, (fx_i, fy_i), (max(3, sh_w), max(2, head_r)), 0, 0, 360, (32, 35, 40), -1)
+                # Beine
+                hip_y = int(p_hip[1]) if p_hip else int((fy_i + hy) * 0.52)
+                leg_dx = max(1, sh_w // 3)
+                cv2.line(img, (fx_i - leg_dx, fy_i), (fx_i - max(1, leg_dx // 2), hip_y), (34, 38, 46), max(2, head_r), cv2.LINE_AA)
+                cv2.line(img, (fx_i + leg_dx, fy_i), (fx_i + max(1, leg_dx // 2), hip_y), (34, 38, 46), max(2, head_r), cv2.LINE_AA)
+                # Oberkörper / Jacke
+                sh_y = int(p_sh[1]) if p_sh else (hy + head_r + 1)
+                cv2.rectangle(img, (hx - sh_w, sh_y), (hx + sh_w, hip_y), j_col, -1)
+                cv2.rectangle(img, (hx - sh_w, sh_y), (hx + sh_w, hip_y), (120, 128, 140), 1)
+            # Kopf (Hautton + dunkle Haare oben)
+            cv2.circle(img, (hx, hy), head_r, (168, 192, 224), -1, cv2.LINE_AA)
+            cv2.ellipse(img, (hx, hy - max(1, head_r // 3)), (head_r, max(1, int(head_r * 0.65))), 0, 180, 360, (38, 34, 32), -1)
+
             heads.append(
                 HeadPoint(
                     u_norm=round(p_head[0] / float(self.width_px), 5),

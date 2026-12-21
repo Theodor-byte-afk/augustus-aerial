@@ -59,6 +59,9 @@ class AugustusV2Runtime:
         self._latest_sim_pf: Any = None
         self._latest_sim_gt: Dict[str, Any] = {}
         self._sim: Any = None
+        # Standardmäßig ALLE echten Tracking-Modelle (M1 VisDrone, M2 HeadYOLO, M2b P2PNet, M3 Pose) auf die Simulation anwenden!
+        self._sim_use_models: bool = True
+        self._last_pf: Any = None
         self._latest_seq = 0
         self._latest_jpeg: Optional[bytes] = None
         self._jpeg_seq = 0
@@ -71,12 +74,13 @@ class AugustusV2Runtime:
         self._t_disp: Optional[threading.Thread] = None
         self._t_ai: Optional[threading.Thread] = None
 
-    def start_simulation(self, scenario: str = "engpass_stau") -> Dict[str, Any]:
+    def start_simulation(self, scenario: str = "engpass_stau", use_models: bool = True) -> Dict[str, Any]:
         from augustus.sim.crowd_sim import CrowdSim3D
 
         sim = CrowdSim3D(scenario=scenario)
         with self._lock:
             self._sim = sim
+            self._sim_use_models = bool(use_models)
             self._latest_sim_pf = None
             self._latest_sim_gt = {}
             self._proposals.clear()
@@ -85,7 +89,7 @@ class AugustusV2Runtime:
         self.spatial.map3d.clear_all(source_label=f"sim:{sim.scenario}")
         self.spatial.map3d.apply_ai_reconstructed_blocks(sim.static_blocks, meta={"source": f"jupedsim:{sim.scenario}"})
         self.situation.physics.reset()
-        return {"ok": True, "scenario": sim.scenario, "home_gps": [sim.home_lat, sim.home_lon]}
+        return {"ok": True, "scenario": sim.scenario, "use_models": self._sim_use_models, "home_gps": [sim.home_lat, sim.home_lon]}
 
     def stop_simulation(self) -> Dict[str, Any]:
         with self._lock:
@@ -104,18 +108,28 @@ class AugustusV2Runtime:
             gt = dict(self._latest_sim_gt)
             sp = self._last_spatial
             sit = self._last_situation
+            pf = self._last_pf
             active = self._sim is not None
+            use_m = self._sim_use_models
         if not active or not gt:
             return {"active": False}
         est_p = sit.person_count
         gt_p = int(gt.get("gt_visible_heads", gt.get("gt_persons", 0)))
         true_s = float(gt.get("true_depth_scale", 1.75))
         est_s = float(sp.depth_scale) if sp is not None else 1.0
+        m1_cnt = len(pf.detections) if pf is not None else 0
+        hy_cnt = sum(1 for h in (pf.head_points if pf is not None else []) if h.source != "p2pnet" and h.source != "jupedsim_gt")
+        p2p_cnt = sum(1 for h in (pf.head_points if pf is not None else []) if h.source == "p2pnet")
+        m3_cnt = int((pf.pose_result or {}).get("count", 0)) if pf is not None else 0
+        recall_pct = round(min(100.0, 100.0 * est_p / max(1, gt_p)), 1)
         return {
             "active": True,
+            "tracking_mode": "models" if use_m else "gt",
             **gt,
             "est_persons": est_p,
             "count_abs_err": abs(est_p - gt_p),
+            "recall_pct": recall_pct,
+            "model_counts": {"m1_visdrone": m1_cnt, "m2_head_yolo": hy_cnt, "m2b_p2pnet": p2p_cnt, "m3_pose": m3_cnt},
             "est_max_density_pm2": sit.max_density_pm2,
             "est_depth_scale": round(est_s, 3),
             "depth_scale_err": round(abs(est_s - true_s), 3),
@@ -160,12 +174,26 @@ class AugustusV2Runtime:
         with self._lock:
             sp = self._last_spatial
             sit = self._last_situation
+            pf = self._last_pf
             hm_on = self.heatmap_enabled
 
         if hm_on and sp is not None and sp.persons:
             pts_hm = [{"u_norm": p.u_norm, "v_norm": p.v_norm} for p in sp.persons if p.hits >= 2]
             if pts_hm:
                 CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.28)
+
+        # M1 VisDrone-Boxen + M3 Pose-Skelette direkt sichtbar machen
+        if pf is not None:
+            for d in pf.detections:
+                bn = d.get("bbox_norm")
+                if not bn or len(bn) < 4:
+                    continue
+                x1, y1 = int(float(bn[0]) * dw), int(float(bn[1]) * dh)
+                x2, y2 = int(float(bn[2]) * dw), int(float(bn[3]) * dh)
+                cv2.rectangle(disp, (x1, y1), (x2, y2), (232, 213, 63), 1)
+            if pf.pose_result and pf.pose_result.get("active"):
+                from situational_pose import SituationalPoseAnalyzer
+                SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
 
         if sp is not None:
             for p in sp.persons:
@@ -248,12 +276,21 @@ class AugustusV2Runtime:
                 sim_pf = self._latest_sim_pf
                 last_seq = self._latest_seq
 
-            pf = sim_pf if sim_pf is not None else self.perception.process(sf)
+            with self._lock:
+                use_models = self._sim_use_models
+            if sim_pf is not None and not use_models:
+                pf = sim_pf
+            else:
+                # ALLE echten DirectML-Tracking-Modelle (M1 VisDrone, M2 HeadYOLO, M2b P2PNet, M3 Pose)
+                # laufen direkt auf dem gerenderten 3D-Simulations-Bild + simulierter Tiefenkarte & Laserpunkten!
+                rel_dm = sim_pf.depth_map_rel if sim_pf is not None else None
+                pf = self.perception.process(sf, depth_map_rel=rel_dm)
             sp = self.spatial.project(pf)
             work = cv2.resize(sf.frame_bgr, (640, 360), interpolation=cv2.INTER_AREA)
             sit = self.situation.evaluate(sp, work_bgr=work, pose_counts=pf.pose_result.get("counts"))
 
             with self._lock:
+                self._last_pf = pf
                 self._last_spatial = sp
                 self._last_situation = sit
                 for prop in sit.proposals:
@@ -522,9 +559,11 @@ async function pollSim(){
     const box = document.getElementById('simBox');
     if(!box) return;
     if(!g.active){ box.textContent = 'Modus: Live-Video'; return; }
+    const mc = g.model_counts || {};
     box.innerHTML =
-      `Szenario: ${String(g.scenario||'').toUpperCase()} (${g.sim_time_s}s)<br>`+
-      `GT: ${g.gt_persons} P · Gemessen: ${g.est_persons} P (MAE ${g.count_abs_err})<br>`+
+      `Szenario: ${String(g.scenario||'').toUpperCase()} (${g.sim_time_s}s · ${String(g.tracking_mode||'models').toUpperCase()})<br>`+
+      `GT: ${g.gt_visible_heads||g.gt_persons} P · KI-Tracks: ${g.est_persons} P (Recall ${g.recall_pct||0}%)<br>`+
+      `M1:${mc.m1_visdrone||0} · Head:${mc.m2_head_yolo||0} · P2P:${mc.m2b_p2pnet||0} · Pose:${mc.m3_pose||0}<br>`+
       `Dichte GT: ${g.gt_max_density_pm2} vs. ${g.est_max_density_pm2}/m²<br>`+
       `Laser-Skala: ${g.est_depth_scale} (Soll ${g.true_depth_scale})<br>`+
       `GPS Hotspot: ${g.gt_hotspot_gps?.[0]}, ${g.gt_hotspot_gps?.[1]}`;
@@ -603,7 +642,8 @@ def create_v2_app(runtime: Optional[AugustusV2Runtime] = None) -> Flask:
     def api_sim_start():
         data = request.get_json(silent=True) or {}
         scenario = str(data.get("scenario") or "engpass_stau")
-        return jsonify(rt.start_simulation(scenario=scenario))
+        use_models = bool(data.get("use_models", True))
+        return jsonify(rt.start_simulation(scenario=scenario, use_models=use_models))
 
     @app.route("/api/v2/sim/stop", methods=["POST"])
     def api_sim_stop():
