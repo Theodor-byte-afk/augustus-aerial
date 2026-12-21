@@ -173,15 +173,16 @@ class PerceptionPipeline:
         if self._last_m1b_vehs:
             detections.extend(self._last_m1b_vehs)
 
-        # Adaptive GPU-Taktung (max. Punkt-Hz!):
+        # Adaptive GPU-Taktung (max. Punkt-Hz für schnelles Rennen / Flucht-Tracking!):
         #   - M1 VisDrone läuft JEDEN Tick als schneller Haupt-Detektor (~80-100 ms).
-        #   - M2 HeadYOLO läuft alle 2 Ticks, M2b P2PNet nur bei wirklich dichter Menge (>= 2.0 Pers./m² oder >= 110 Pers.).
-        #   - M1b COCO läuft alle 4 Ticks (Fahrzeuge + Nahbereich).
-        #   - Depth Anything V2 läuft alle 12 Ticks (Hintergrund-Tiefe ändert sich langsam).
+        #   - M2 HeadYOLO läuft alle 3 Ticks, M2b P2PNet nur bei wirklich dichter Menge (>= 2.0 Pers./m² oder >= 120 Pers.).
+        #   - M1b COCO läuft alle 6 Ticks (Fahrzeuge + Nahbereich).
+        #   - M3 Pose läuft alle 3 Ticks (2-ROI-Scan für liegende/kämpfende Personen).
+        #   - Depth Anything V2 läuft alle 20 Ticks, Panoptic alle 60 Ticks (statische Umgebung).
         m1_person_cnt = sum(1 for d in detections if str(d.get("label") or "").lower() in ("person", "head"))
-        dense_scene = (float(density_hint_pm2) >= 2.0) or (m1_person_cnt >= 110)
-        run_head_yolo = (not adaptive_schedule) or (self._frame_idx <= 2) or (self._frame_idx % 2 == 0)
-        run_p2pnet = (not adaptive_schedule) or (self._frame_idx == 1) or (self._frame_idx % 2 == 1 and dense_scene)
+        dense_scene = (float(density_hint_pm2) >= 2.0) or (m1_person_cnt >= 120)
+        run_head_yolo = (not adaptive_schedule) or (self._frame_idx <= 2) or (self._frame_idx % 3 == 0)
+        run_p2pnet = (not adaptive_schedule) or (self._frame_idx == 1) or (self._frame_idx % 3 == 1 and dense_scene)
 
         heads: List[HeadPoint] = []
         if self._head_yolo is not None and run_head_yolo:
@@ -192,8 +193,8 @@ class PerceptionPipeline:
             for ux, vy, conf in self._p2pnet.predict_heads(hd_bgr):
                 heads.append(HeadPoint(u_norm=ux / float(hd_w), v_norm=vy / float(hd_h), conf=float(conf), source="p2pnet"))
 
-        # M3 Pose: 2-ROI-Scan (Übersicht + 2x-Zoom auf Platzmitte) alle 2 Ticks für zuverlässige Erkennung liegender Personen!
-        if self._pose_m3 is not None and (run_pose_roi is not None or (pose_trigger and self._frame_idx % 2 == 1)):
+        # M3 Pose: 2-ROI-Scan (Übersicht + 2x-Zoom auf Platzmitte) alle 3 Ticks für hohe KI-Hz bei zuverlässiger Notfall-Erkennung!
+        if self._pose_m3 is not None and (run_pose_roi is not None or (pose_trigger and (self._frame_idx <= 1 or self._frame_idx % 3 == 1))):
             if run_pose_roi is not None:
                 self._last_pose = self._pose_m3.analyze_roi(hd_bgr, roi_norm=run_pose_roi, conf_thresh=0.15)
             else:
@@ -206,8 +207,8 @@ class PerceptionPipeline:
             self._last_pose = {}
 
         # Panoptic (SegFormer ADE20K) für automatische 3D-Umgebungsrekonstruktion (Gebäude/Buden/Bäume/Boden):
-        # Läuft sofort beim 1. Frame und danach nur alle 30 Frames (~6 s), damit die ~5 Hz KI-Rate erhalten bleibt.
-        if self._panoptic is not None and (self._last_aerial_map is None or self._frame_idx % 30 == 1):
+        # Läuft sofort beim 1. Frame und danach nur alle 60 Frames (~8-10 s), damit hohe Sprint-Hz erhalten bleiben.
+        if self._panoptic is not None and (self._last_aerial_map is None or self._frame_idx % 60 == 1):
             try:
                 res_p = self._panoptic.segment_frame(work_bgr)
                 if isinstance(res_p, tuple) and len(res_p) >= 2:
@@ -216,10 +217,10 @@ class PerceptionPipeline:
             except Exception:
                 pass
 
-        # Depth Anything V2 (alle 12 Frames gecacht -> spart GPU-Zeit für hohe Punkt-Hz!)
+        # Depth Anything V2 (alle 20 Frames gecacht -> spart GPU-Zeit für hohe Sprint-Hz!)
         out_depth = depth_map_rel
         if out_depth is None and self._depth_est is not None:
-            if self._last_depth_map is None or self._frame_idx % 12 == 1:
+            if self._last_depth_map is None or self._frame_idx % 20 == 1:
                 try:
                     self._depth_est.estimate_frame(work_bgr)
                     dm_res = self._depth_est.get_depth_map()
