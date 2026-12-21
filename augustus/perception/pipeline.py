@@ -32,7 +32,7 @@ class PerceptionPipeline:
         enable_heads: bool = True,
         enable_pose: bool = True,
         enable_depth: bool = True,
-        enable_panoptic: bool = False,
+        enable_panoptic: bool = True,
     ) -> None:
         self.enable_yolo = bool(enable_yolo)
         self.enable_heads = bool(enable_heads)
@@ -205,7 +205,9 @@ class PerceptionPipeline:
         elif not pose_trigger and run_pose_roi is None:
             self._last_pose = {}
 
-        if self._panoptic is not None and (self._frame_idx % 10 == 1 or self._last_aerial_map is None):
+        # Panoptic (SegFormer ADE20K) für automatische 3D-Umgebungsrekonstruktion (Gebäude/Buden/Bäume/Boden):
+        # Läuft sofort beim 1. Frame und danach nur alle 30 Frames (~6 s), damit die ~5 Hz KI-Rate erhalten bleibt.
+        if self._panoptic is not None and (self._last_aerial_map is None or self._frame_idx % 30 == 1):
             try:
                 res_p = self._panoptic.segment_frame(work_bgr)
                 if isinstance(res_p, tuple) and len(res_p) >= 2:
