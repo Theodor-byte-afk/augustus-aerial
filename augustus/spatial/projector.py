@@ -148,14 +148,14 @@ class SpatialProjector:
                 new_kpts = sk.get("kpts_norm") or []
                 old_rec = self._track_skeletons.get(tid)
                 if old_rec is not None and len(old_rec.get("kpts_norm", [])) == len(new_kpts) == 17:
-                    # Sanfte EMA-Glättung (0.55 alt + 0.45 neu) gegen Keypoint-Zittern
+                    # Direkte EMA-Glättung (0.20 alt + 0.80 neu -> kein Nachziehen bei laufenden Personen!)
                     old_k = old_rec["kpts_norm"]
                     sm_kpts = []
                     for k in range(17):
                         if float(new_kpts[k][2]) >= 0.20 and float(old_k[k][2]) >= 0.20:
                             sm_kpts.append([
-                                round(0.55 * float(old_k[k][0]) + 0.45 * float(new_kpts[k][0]), 4),
-                                round(0.55 * float(old_k[k][1]) + 0.45 * float(new_kpts[k][1]), 4),
+                                round(0.20 * float(old_k[k][0]) + 0.80 * float(new_kpts[k][0]), 4),
+                                round(0.20 * float(old_k[k][1]) + 0.80 * float(new_kpts[k][1]), 4),
                                 round(float(new_kpts[k][2]), 2),
                             ])
                         else:
@@ -164,8 +164,10 @@ class SpatialProjector:
                     sm_kpts = [[round(float(kp[0]), 4), round(float(kp[1]), 4), round(float(kp[2]), 2)] for kp in new_kpts]
 
                 posture = str(sk.get("posture") or "normal")
+                su_h, sv_h = self._extract_skeleton_head_uv({"kpts_norm": sm_kpts, "bbox_norm": sk.get("bbox_norm")})
                 self._track_skeletons[tid] = {
                     "kpts_norm": sm_kpts,
+                    "anchor_uv": (su_h, sv_h),
                     "posture": posture,
                     "conf": float(sk.get("conf", 0.5)),
                     "ts": now_m,
