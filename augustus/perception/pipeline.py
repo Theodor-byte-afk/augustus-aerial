@@ -39,12 +39,14 @@ class PerceptionPipeline:
         self.enable_panoptic = bool(enable_panoptic)
         self._loaded = False
         self._m1: Any = None
+        self._m1b_coco: Any = None
         self._head_yolo: Any = None
         self._p2pnet: Any = None
         self._pose_m3: Any = None
         self._panoptic: Any = None
         self._frame_idx = 0
         self._last_pose: Dict[str, Any] = {}
+        self._last_m1b_vehs: List[Dict[str, Any]] = []
         self._last_aerial_map: Any = None
         self._last_aerial_list: Optional[List[str]] = None
 
@@ -67,6 +69,10 @@ class PerceptionPipeline:
                 if c is not None and c.exists():
                     self._m1 = _DirectMLYoloSeg(c)
                     break
+            # Zweites leichtes COCO-YOLO11s-seg (~30 ms) für stabile Fahrzeug-/Objektklassen (car/truck/bus/motorcycle)
+            coco_p = Path("local_llm/models/yolo_seg/yolo11s-seg.onnx")
+            if coco_p.exists():
+                self._m1b_coco = _DirectMLYoloSeg(coco_p)
 
         if self.enable_heads:
             from live_pointcloud import HeadYoloDetector, P2PNetHeadLocalizer
@@ -119,15 +125,37 @@ class PerceptionPipeline:
         work_bgr = cv2.resize(hd_bgr, (1280, 720), interpolation=cv2.INTER_AREA) if (hd_w > 1280 or hd_h > 720) else hd_bgr
 
         detections: List[Dict[str, Any]] = []
+        boosted_bgr = None
         if self._m1 is not None:
             from vision_tracker import _apply_night_boost
 
-            detections = self._m1.predict(
-                _apply_night_boost(work_bgr),
-                conf_thresh=0.18,
+            boosted_bgr = _apply_night_boost(work_bgr)
+            raw_m1 = self._m1.predict(
+                boosted_bgr,
+                conf_thresh=0.14,
                 iou_thresh=0.45,
-                max_det=150,
+                max_det=160,
             )
+            for d in raw_m1:
+                lbl = str(d.get("label") or "").lower()
+                c_val = float(d.get("conf", 0.0))
+                if lbl in ("person", "head"):
+                    if c_val >= 0.18:
+                        detections.append(d)
+                elif lbl in ("car", "van", "truck", "bus", "motorcycle", "bicycle"):
+                    if c_val >= 0.14:
+                        detections.append(d)
+
+        # M1b COCO-YOLO11s-seg (~30 ms, alle 2 Frames): stärkt Fahrzeugklassen (car/truck/bus/motorcycle) deutlich
+        if self._m1b_coco is not None and ((not adaptive_schedule) or self._frame_idx <= 2 or self._frame_idx % 2 == 0):
+            coco_in = boosted_bgr if boosted_bgr is not None else work_bgr
+            coco_raw = self._m1b_coco.predict(coco_in, conf_thresh=0.20, iou_thresh=0.45, max_det=60)
+            self._last_m1b_vehs = [
+                d for d in coco_raw
+                if str(d.get("label") or "").lower() in ("car", "van", "truck", "bus", "motorcycle", "bicycle")
+            ]
+        if self._last_m1b_vehs:
+            detections.extend(self._last_m1b_vehs)
 
         # Adaptive GPU-Taktung:
         #   - Frame 1 (Initialisierung): HeadYOLO + P2PNet beide, damit die 3D-Punktwolke sofort voll steht.
@@ -154,11 +182,12 @@ class PerceptionPipeline:
         elif not pose_trigger and run_pose_roi is None:
             self._last_pose = {}
 
-        if self._panoptic is not None and (self._frame_idx % 5 == 1 or self._last_aerial_map is None):
+        if self._panoptic is not None and (self._frame_idx % 10 == 1 or self._last_aerial_map is None):
             try:
-                _m, a_map, _obs = self._panoptic.segment(work_bgr)
-                self._last_aerial_map = a_map
-                self._last_aerial_list = list(self._panoptic.aerial_list)
+                res_p = self._panoptic.segment_frame(work_bgr)
+                if isinstance(res_p, tuple) and len(res_p) >= 2:
+                    self._last_aerial_map = res_p[1]
+                self._last_aerial_list = list(getattr(self._panoptic, "aerial_list", []) or [])
             except Exception:
                 pass
 

@@ -102,6 +102,7 @@ class AugustusV2Runtime:
             self._proposals.clear()
         self.spatial.laser_calibrator.reset()
         self.spatial._tracks.clear()
+        self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label=f"sim:{sim.scenario}")
         self.spatial.map3d.apply_ai_reconstructed_blocks(sim.static_blocks, meta={"source": f"jupedsim:{sim.scenario}"})
         self.situation.physics.reset()
@@ -115,6 +116,7 @@ class AugustusV2Runtime:
             self._proposals.clear()
         self.spatial.laser_calibrator.reset()
         self.spatial._tracks.clear()
+        self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label="live_video")
         self.situation.physics.reset()
         return {"ok": True, "mode": "video"}
@@ -140,6 +142,7 @@ class AugustusV2Runtime:
                 pass
         self.spatial.laser_calibrator.reset()
         self.spatial._tracks.clear()
+        self.spatial._veh_tracks.clear()
         self.spatial.map3d.clear_all(source_label=f"video:{vp.stem}")
         if static_blocks:
             self.spatial.map3d.apply_ai_reconstructed_blocks(static_blocks, meta={"source": f"blender:{vp.stem}"})
@@ -225,22 +228,24 @@ class AugustusV2Runtime:
             if pts_hm:
                 CrowdPhysicsEngine.draw_density_heatmap(disp, pts_hm, alpha=0.28)
 
-        # M1 Fahrzeug-Boxen (prominent in Cyan/Amber) + M3 Pose-Skelette
-        if pf is not None:
-            for d in pf.detections:
-                lbl = str(d.get("label") or "").lower()
-                if lbl in ("person", "head"):
-                    continue  # Personen erhalten saubere, konsistent nummerierte Punkte direkt auf dem Kopf!
-                bn = d.get("bbox_norm")
+        # Stabil getrackte Fahrzeug-/Objekt-Boxen aus Schicht 3 (mit fester ID #V1.. & 2.6s Coasting, kein Flackern!)
+        if sp is not None and sp.vehicles:
+            for v in sp.vehicles:
+                bn = v.get("bbox_norm")
                 if not bn or len(bn) < 4:
                     continue
                 x1, y1 = int(float(bn[0]) * dw), int(float(bn[1]) * dh)
                 x2, y2 = int(float(bn[2]) * dw), int(float(bn[3]) * dh)
-                cv2.rectangle(disp, (x1, y1), (x2, y2), (50, 195, 255), 2)
-                cv2.putText(disp, lbl.upper(), (x1, max(28, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (50, 195, 255), 1, cv2.LINE_AA)
-            if pf.pose_result and pf.pose_result.get("active"):
-                from situational_pose import SituationalPoseAnalyzer
-                SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
+                is_coast = (v.get("state") == "coasting")
+                col_v = (45, 165, 220) if is_coast else (50, 200, 255)
+                cv2.rectangle(disp, (x1, y1), (x2, y2), col_v, 2)
+                lbl_v = f"#{v.get('track_id', 'V')} {str(v.get('cls', 'OBJ')).upper()} {int(round(float(v.get('conf', 0.0)) * 100))}%"
+                ty = max(32, y1 - 6)
+                cv2.rectangle(disp, (x1, ty - 14), (min(dw - 2, x1 + len(lbl_v) * 7 + 8), ty + 3), (11, 15, 20), -1)
+                cv2.putText(disp, lbl_v, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, col_v, 1, cv2.LINE_AA)
+        if pf is not None and pf.pose_result and pf.pose_result.get("active"):
+            from situational_pose import SituationalPoseAnalyzer
+            SituationalPoseAnalyzer.draw_overlay(disp, pf.pose_result)
 
         # Konsistente, nummerierte Personen-Punkte (nur bestätigte Tracks hits >= 2!)
         if sp is not None:

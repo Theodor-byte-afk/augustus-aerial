@@ -77,6 +77,128 @@ class SpatialProjector:
         self.laser_calibrator = LaserDepthCalibrator()
         self._next_id = 1
         self._tracks: Dict[int, Dict[str, float]] = {}
+        self._next_veh_id = 1
+        self._veh_tracks: Dict[int, Dict[str, Any]] = {}
+
+    @staticmethod
+    def _box_iou(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> float:
+        ix1 = max(a[0], b[0])
+        iy1 = max(a[1], b[1])
+        ix2 = min(a[2], b[2])
+        iy2 = min(a[3], b[3])
+        iw = max(0.0, ix2 - ix1)
+        ih = max(0.0, iy2 - iy1)
+        inter = iw * ih
+        if inter <= 0.0:
+            return 0.0
+        aa = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+        ba = max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))
+        return inter / max(1e-6, aa + ba - inter)
+
+    def _update_vehicle_tracks(
+        self,
+        raw_vehs: List[Dict[str, Any]],
+        now_m: float,
+    ) -> List[Dict[str, Any]]:
+        """Stabiler Objekt-Tracker für Fahrzeuge (IoU-NMS + EMA-Box + Klassen-Voting + 2.5s Coasting)."""
+        # 1) Pro-Frame IoU-NMS über M1 VisDrone + M1b COCO-Detektionen (höchste Konfidenz gewinnt)
+        raw_vehs.sort(key=lambda x: -float(x["conf"]))
+        obs_vehs: List[Dict[str, Any]] = []
+        for v in raw_vehs:
+            b = v["bbox"]
+            if any(self._box_iou(b, o["bbox"]) >= 0.32 for o in obs_vehs):
+                continue
+            obs_vehs.append(v)
+
+        vids = list(self._veh_tracks.keys())
+        matched_v = set()
+        matched_o = set()
+
+        if vids and obs_vehs:
+            BIG = 1e6
+            cost = np.full((len(vids), len(obs_vehs)), BIG, dtype=np.float64)
+            for ri, vid in enumerate(vids):
+                tr = self._veh_tracks[vid]
+                tb = tr["bbox"]
+                tcx, tcy = 0.5 * (tb[0] + tb[2]), 0.5 * (tb[1] + tb[3])
+                for ci, ov in enumerate(obs_vehs):
+                    ob = ov["bbox"]
+                    iou = self._box_iou(tb, ob)
+                    ocx, ocy = 0.5 * (ob[0] + ob[2]), 0.5 * (ob[1] + ob[3])
+                    cdist = math.hypot(ocx - tcx, ocy - tcy)
+                    if iou >= 0.12 or cdist <= 0.11:
+                        cost[ri, ci] = max(0.0, (1.0 - iou) * 0.65 + (cdist / 0.11) * 0.35)
+
+            for ri, ci in _fast_optimal_assign(cost, max_cost=1.0):
+                vid = vids[ri]
+                ov = obs_vehs[ci]
+                tr = self._veh_tracks[vid]
+                tb = tr["bbox"]
+                ob = ov["bbox"]
+                tr["bbox"] = (
+                    0.58 * tb[0] + 0.42 * ob[0],
+                    0.58 * tb[1] + 0.42 * ob[1],
+                    0.58 * tb[2] + 0.42 * ob[2],
+                    0.58 * tb[3] + 0.42 * ob[3],
+                )
+                tr["enu"] = (
+                    0.58 * tr["enu"][0] + 0.42 * ov["enu"][0],
+                    0.58 * tr["enu"][1] + 0.42 * ov["enu"][1],
+                )
+                tr["conf"] = max(float(ov["conf"]), 0.7 * float(tr["conf"]) + 0.3 * float(ov["conf"]))
+                tr["votes"][ov["cls"]] = tr["votes"].get(ov["cls"], 0) + (2 if ov["conf"] >= 0.30 else 1)
+                tr["cls"] = max(tr["votes"].items(), key=lambda kv: kv[1])[0]
+                tr["hits"] += 1
+                tr["ts"] = now_m
+                tr["coasting"] = False
+                matched_v.add(vid)
+                matched_o.add(ci)
+
+        # Coasting für kurzzeitig verdeckte / unter Schwelle gerutschte Fahrzeuge (kein Flackern!)
+        expired_v = []
+        for vid, tr in self._veh_tracks.items():
+            if vid in matched_v:
+                continue
+            missed_s = now_m - tr["ts"]
+            limit_s = 2.6 if tr["hits"] >= 2 else 0.9
+            if missed_s > limit_s:
+                expired_v.append(vid)
+            else:
+                tr["coasting"] = True
+        for vid in expired_v:
+            del self._veh_tracks[vid]
+
+        # Neue Fahrzeug-Tracks anlegen
+        for ci, ov in enumerate(obs_vehs):
+            if ci in matched_o:
+                continue
+            vid_new = self._next_veh_id
+            self._next_veh_id += 1
+            self._veh_tracks[vid_new] = {
+                "bbox": ov["bbox"],
+                "enu": ov["enu"],
+                "cls": ov["cls"],
+                "votes": {ov["cls"]: 1},
+                "conf": float(ov["conf"]),
+                "hits": 1,
+                "ts": now_m,
+                "coasting": False,
+            }
+
+        out: List[Dict[str, Any]] = []
+        for vid, tr in self._veh_tracks.items():
+            if tr["hits"] < 2 and tr["conf"] < 0.28:
+                continue
+            out.append({
+                "track_id": f"V{vid}",
+                "cls": tr["cls"],
+                "enu_m": [round(tr["enu"][0], 2), round(tr["enu"][1], 2)],
+                "bbox_norm": [round(x, 4) for x in tr["bbox"]],
+                "conf": round(float(tr["conf"]), 2),
+                "hits": int(tr["hits"]),
+                "state": "coasting" if tr["coasting"] else "tracked",
+            })
+        return out
 
     def _project_point_enu(
         self,
@@ -123,20 +245,28 @@ class SpatialProjector:
 
         # 2) Kopfpunkte + VisDrone-Personen sauber fusionieren (1 Person = genau 1 Punkt per Bildraum-NMS!)
         raw_uv: List[Tuple[float, float, float]] = []
-        vehicles: List[Dict[str, Any]] = []
+        raw_vehs: List[Dict[str, Any]] = []
         for d in pframe.detections:
             lbl = str(d.get("label") or "").lower()
             bn = d.get("bbox_norm")
             if not bn or len(bn) < 4:
                 continue
-            cx = 0.5 * (float(bn[0]) + float(bn[2]))
-            cy = float(bn[1]) + 0.14 * (float(bn[3]) - float(bn[1]))
+            x1, y1, x2, y2 = float(bn[0]), float(bn[1]), float(bn[2]), float(bn[3])
+            cx = 0.5 * (x1 + x2)
+            cy = y1 + 0.14 * (y2 - y1)
             if lbl in ("person", "head"):
                 raw_uv.append((cx, cy, float(d.get("conf", 0.35)) + 0.05))
-            elif lbl in ("car", "van", "truck", "bus", "motorcycle"):
-                pos_v = self._project_point_enu(cx, float(bn[3]), cam, pose.enu_m, metric_depth, target_z_m=0.5)
-                if pos_v is not None:
-                    vehicles.append({"cls": lbl, "enu_m": [pos_v[0], pos_v[1]], "conf": round(float(d.get("conf", 0.5)), 2)})
+            elif lbl in ("car", "van", "truck", "bus", "motorcycle", "bicycle"):
+                pos_v = self._project_point_enu(cx, y2, cam, pose.enu_m, metric_depth, target_z_m=0.5)
+                if pos_v is None:
+                    pos_v = (0.0, 15.0)
+                raw_vehs.append({
+                    "cls": lbl,
+                    "bbox": (x1, y1, x2, y2),
+                    "enu": pos_v,
+                    "conf": float(d.get("conf", 0.25)),
+                })
+        vehicles = self._update_vehicle_tracks(raw_vehs, pframe.ts_mono)
         for hp in pframe.head_points:
             raw_uv.append((hp.u_norm, hp.v_norm, float(hp.conf)))
 
