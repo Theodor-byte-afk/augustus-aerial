@@ -195,3 +195,85 @@ def test_6_to_dict_contains_no_keypoints():
     assert d["has_skeleton"] is True
     assert d["posture"] == "normal"
     assert "kpts" not in str(d) and "skeleton_kpts" not in d
+
+
+def test_7_stationary_slumped_and_helper_circle_triggers_sanitaet():
+    proj = SpatialProjector()
+    eng = SituationEngine()
+
+    # Stationaerer Helferkreis / zusammengesunkene Person -> R_POSE_LYING ab >= 5 s
+    for t_off in (0.0, 2.5, 4.0):
+        pf = PerceptionFrame(
+            cam_id="c",
+            pose=_pose(),
+            ts_wall=2000.0 + t_off,
+            ts_mono=20.0 + t_off,
+            frame_w=1280,
+            frame_h=720,
+            head_points=[HeadPoint(u_norm=0.48, v_norm=0.52, conf=0.9)],
+            pose_result={"active": True, "skeletons": [_make_skel(0.48, 0.52, conf=0.82, posture="helper_circle")]},
+        )
+        sp = proj.project(pf)
+        snap = eng.evaluate(sp)
+        assert not any(p.rule_id == "R_POSE_LYING" for p in snap.proposals)
+
+    pf5 = PerceptionFrame(
+        cam_id="c",
+        pose=_pose(),
+        ts_wall=2005.6,
+        ts_mono=25.6,
+        frame_w=1280,
+        frame_h=720,
+        head_points=[HeadPoint(u_norm=0.48, v_norm=0.52, conf=0.9)],
+        pose_result={"active": True, "skeletons": [_make_skel(0.48, 0.52, conf=0.82, posture="helper_circle")]},
+    )
+    sp5 = proj.project(pf5)
+    snap5 = eng.evaluate(sp5)
+    props = [p for p in snap5.proposals if p.rule_id == "R_POSE_LYING"]
+    assert len(props) == 1
+    assert "Sanitaetsdienst" in props[0].title or "Sanitätsdienst" in props[0].title
+    assert "betrunken" not in props[0].reason.lower()
+
+    # Schnell gehende Person (> 0.30 m/s) mit kurzem slumped-Frame loest NICHT aus
+    proj2 = SpatialProjector()
+    eng2 = SituationEngine()
+    for step in range(8):
+        u = 0.35 + step * 0.035  # zuegige Bewegung quer durchs Bild
+        t = step * 1.0
+        pf_m = PerceptionFrame(
+            cam_id="c",
+            pose=_pose(),
+            ts_wall=3000.0 + t,
+            ts_mono=30.0 + t,
+            frame_w=1280,
+            frame_h=720,
+            head_points=[HeadPoint(u_norm=u, v_norm=0.60, conf=0.9)],
+            pose_result={"active": True, "skeletons": [_make_skel(u, 0.60, conf=0.80, posture="slumped")]},
+        )
+        sp_m = proj2.project(pf_m)
+        snap_m = eng2.evaluate(sp_m)
+        assert not any(p.rule_id == "R_POSE_LYING" for p in snap_m.proposals)
+
+
+def test_8_desk_torso_without_hips_not_lying():
+    import numpy as np
+    from situational_pose import SituationalPoseAnalyzer
+
+    # Schreibtisch-Ansicht: breite Box, Schultern sichtbar, aber Hueften verdeckt (conf=0.0)
+    kpts_desk = np.zeros((17, 3), dtype=np.float32)
+    kpts_desk[0] = [100.0, 20.0, 0.95]   # Nase
+    kpts_desk[5] = [60.0, 60.0, 0.92]    # L-Schulter
+    kpts_desk[6] = [140.0, 60.0, 0.92]   # R-Schulter
+    # Hueften 11/12 bleiben conf=0.0
+    posture_desk, _, _ = SituationalPoseAnalyzer._classify_posture(200.0, 100.0, kpts_desk, None)
+    assert posture_desk != "lying"
+
+    # Echte liegende Person: Schultern + Hueften sichtbar, flacher Torso (>= 52 Grad), aspect >= 1.25
+    kpts_lie = np.zeros((17, 3), dtype=np.float32)
+    kpts_lie[0] = [30.0, 45.0, 0.85]
+    kpts_lie[5] = [55.0, 42.0, 0.85]
+    kpts_lie[6] = [55.0, 52.0, 0.85]
+    kpts_lie[11] = [125.0, 58.0, 0.80]
+    kpts_lie[12] = [125.0, 66.0, 0.80]
+    posture_lie, _, _ = SituationalPoseAnalyzer._classify_posture(160.0, 75.0, kpts_lie, None)
+    assert posture_lie == "lying"
