@@ -98,18 +98,18 @@ class LaserDepthCalibrator:
         xs = np.array([p[0] for p in pairs], dtype=np.float64)
         ys = np.array([p[1] for p in pairs], dtype=np.float64)
 
-        if len(pairs) >= 2 and float(xs.max() - xs.min()) >= 2.0:
+        if len(pairs) >= 2 and float(xs.max() - xs.min()) >= 0.4:
             # Robuste Theil-Sen-Steigung (Median aller Paar-Steigungen) gegen Ausreißer
             slopes: List[float] = []
             for i in range(len(pairs)):
                 for j in range(i + 1, len(pairs)):
                     dx = xs[j] - xs[i]
-                    if abs(dx) >= 1.0:
+                    if abs(dx) >= 0.25:
                         slopes.append(float((ys[j] - ys[i]) / dx))
             if slopes:
                 raw_scale = float(np.median(slopes))
-                raw_scale = float(np.clip(raw_scale, self.min_scale, self.max_scale))
-                raw_shift = float(np.clip(np.median(ys - raw_scale * xs), -8.0, 8.0))
+                raw_scale = float(np.clip(raw_scale, self.min_scale, max(self.max_scale, 15.0)))
+                raw_shift = float(np.clip(np.median(ys - raw_scale * xs), -60.0, 60.0))
             else:
                 raw_scale = float(np.clip(np.median(ys / xs), self.min_scale, self.max_scale))
                 raw_shift = 0.0
