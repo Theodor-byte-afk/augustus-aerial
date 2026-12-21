@@ -63,10 +63,12 @@ class SituationalPoseAnalyzer:
         conf_thresh: float = 0.22,
         iou_thresh: float = 0.45,
         max_det: int = 32,
+        model_path: Optional[Path] = None,
     ) -> None:
         self.conf_thresh = float(conf_thresh)
         self.iou_thresh = float(iou_thresh)
         self.max_det = int(max_det)
+        self._model_path = Path(model_path) if model_path is not None else self.MODEL_ONNX
         self._sess = None
         self._inp_name = ""
         self.imgsz = 960
@@ -90,15 +92,15 @@ class SituationalPoseAnalyzer:
         return self._sess is not None
 
     def _try_load(self) -> None:
-        if not self.MODEL_ONNX.exists():
-            logger.info("M3 Pose ONNX nicht gefunden: %s", self.MODEL_ONNX)
+        if not self._model_path.exists():
+            logger.info("M3 Pose ONNX nicht gefunden: %s", self._model_path)
             return
         try:
             import onnxruntime as ort  # type: ignore
 
             with DML_GPU_LOCK:
                 sess = ort.InferenceSession(
-                    str(self.MODEL_ONNX),
+                    str(self._model_path),
                     providers=["DmlExecutionProvider", "CPUExecutionProvider"],
                 )
             inp = sess.get_inputs()[0]
@@ -108,7 +110,7 @@ class SituationalPoseAnalyzer:
             self._sess = sess
             provs = sess.get_providers()
             self.provider = "DirectML-GPU" if "DmlExecutionProvider" in provs else "CPU"
-            logger.info("M3 Situatives Pose-Modell geladen: %s (%dpx, %s)", self.MODEL_ONNX.name, self.imgsz, self.provider)
+            logger.info("M3 Situatives Pose-Modell geladen: %s (%dpx, %s)", self._model_path.name, self.imgsz, self.provider)
         except Exception as exc:
             logger.warning("M3 Pose ONNX konnte nicht geladen werden: %s", exc)
             self._sess = None
@@ -183,7 +185,8 @@ class SituationalPoseAnalyzer:
         }
 
         # Harte, überprüfbare Geometrie-Regeln (EU-AI-Act-nachvollziehbar)
-        if (torso_angle >= 60.0 and aspect >= 1.25) or aspect >= 1.65:
+        # WICHTIG: Nur als "lying" einstufen wenn Schultern UND Hüfte sichtbar sind (verhindert Fehlalarm bei Oberkörper am Schreibtisch!)
+        if ok_sh and ok_hp and ((torso_angle >= 60.0 and aspect >= 1.25) or aspect >= 1.75):
             return "lying", 0.88, feats
         if ok_sh and ok_wr and wrist_above_sh >= 0.16 and vis_ratio >= 0.35:
             return "scuffle", 0.72, feats
