@@ -501,8 +501,9 @@ class AugustusV2Runtime:
             if sim_pf is not None and not use_models:
                 pf = sim_pf
             else:
-                # Adaptive DirectML-Taktung + exakte Blender-Tiefenkarte & Abstandslaser für metrische Schicht-3-Eichung
-                rel_dm = sim_pf.depth_map_rel if sim_pf is not None else (self._world_rig.depth_map_rel if self._world_rig is not None else None)
+                # 100 % echt: keine Blender-Geometrie-Tiefenkarte!
+                # Schicht 2 berechnet Depth Anything V2 direkt auf dem RGB-Bild, Schicht 3 eicht nur per 3 LRF-Laserpunkten!
+                rel_dm = sim_pf.depth_map_rel if sim_pf is not None else None
                 if self._world_rig is not None and sf.laser_points:
                     lpts, meta = self._world_rig.sample_laser_points(noise_m=0.02)
                     sf.laser_points = lpts
