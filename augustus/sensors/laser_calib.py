@@ -108,8 +108,8 @@ class LaserDepthCalibrator:
                         slopes.append(float((ys[j] - ys[i]) / dx))
             if slopes:
                 raw_scale = float(np.median(slopes))
-                raw_scale = float(np.clip(raw_scale, self.min_scale, max(self.max_scale, 15.0)))
-                raw_shift = float(np.clip(np.median(ys - raw_scale * xs), -60.0, 60.0))
+                raw_scale = float(np.clip(raw_scale, self.min_scale, self.max_scale))
+                raw_shift = float(np.clip(np.median(ys - raw_scale * xs), -8.0, 8.0))
             else:
                 raw_scale = float(np.clip(np.median(ys / xs), self.min_scale, self.max_scale))
                 raw_shift = 0.0
