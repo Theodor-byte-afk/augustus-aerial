@@ -65,11 +65,11 @@ class SimulatedWorldSensorRig:
     auf Basis der exakten Blender-3D-Weltmaße (`traj_*.json`).
     """
 
-    # 3 reale LRF-Abstandslaser-Strahlen als 3D-Dreieck auf dem Boden (spannt die echte 3D-Bodenebene auf!)
+    # 3 reale LRF-Abstandslaser-Strahlen als 3D-Dreieck auf dem Boden der Gasse (nicht auf Budendächern!)
     DEFAULT_BEAMS: List[Tuple[str, float, float]] = [
-        ("lrf_nah", 0.50, 0.76),
-        ("lrf_links", 0.36, 0.44),
-        ("lrf_rechts", 0.64, 0.44),
+        ("lrf_nah", 0.50, 0.78),
+        ("lrf_links", 0.43, 0.44),
+        ("lrf_rechts", 0.57, 0.44),
     ]
     REL_SCALE_FACTOR: float = 1.75  # Unbekannte relative Tiefenskala (wie Depth Anything V2)
 
